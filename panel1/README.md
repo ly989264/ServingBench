@@ -32,7 +32,7 @@ python3 tools/arrange_boards.py apply --env-from /root/.vllm-pd-grafana.env
 - `tools/` 下的命令在 `panel1/` 下执行，`bin/` 下的命令在部署包目录 `pack/vllm-pd-grafana-panel1/`（现场为解包后的目录）下执行。
 - `--model-group` 取 `python3 tools/arrange_boards.py folder <集群>` 的输出；先在 `boards_layout.txt` 加这个集群的一行。
 - `add` 建 `/data/grafana/vllm-pd-grafana-panel1/<集群>/`、容器 `vllm-pd-prometheus-<集群>`、数据卷、数据源和两张看板，写注册表，最后运行 `verify_panel1.py --cluster`。端口基数自动从 18100 起按 10 分配（`scripts/names.py alloc`），也可用 `--port-base` 指定；Prometheus 的主机端口为端口基数 + 2。自动分配会先取未登记的 18110，因此 role1 加集群时用 `--port-base` 显式指定，从 18200 起按 10 递增，部署前在监控机上确认端口空闲。
-- Grafana 账号从 role1 的凭据文件 `/root/.vllm-pd-grafana.env` 读。`panel1_upgrade.py`、`arrange_boards.py` 不给 `--env-from` 时也读它；`panel1_cluster.sh` 要用 `--env-from` 指定，它读其中的 `GRAFANA_URL`、`GRAFANA_USER`、`GRAFANA_PASSWORD`、`GRAFANA_CONTAINER`、`DOCKER_NETWORK`。凭据文件建好之前，`--env-from` 用 glm53-1 面板二的 `deploy.env`。
+- Grafana 账号从 role1 的凭据文件 `/root/.vllm-pd-grafana.env` 读。`panel1_upgrade.py`、`arrange_boards.py` 不给 `--env-from` 时也读它；`panel1_cluster.sh` 要用 `--env-from` 指定，它读其中的 `GRAFANA_URL`、`GRAFANA_USER`、`GRAFANA_PASSWORD`、`GRAFANA_CONTAINER`、`DOCKER_NETWORK`。凭据文件已在监控机上建好（`../site/内网现状.md` 第 9 节第 9 项）。
 - 部署包只认顶层文件夹，所以 `add`、升级、回退之后都要执行一次 `arrange_boards.py apply`。
 
 ## 3. 升级
@@ -63,7 +63,7 @@ python3 tools/panel1_upgrade.py check --env-from /root/.vllm-pd-grafana.env | ta
 
 ## 6. 已知问题
 
-- **已修复：`arrange_boards.py` 读不了新面板二的集群目录。** 旧版对注册表里每个面板段都读 `<集群目录>/deploy.env` 的 `MODEL_GROUP`；新面板二的集群目录没有 `deploy.env`（`MODEL_GROUP` 在 `grafana.env`），只要注册表有这样的集群、对照表有它的一行，`plan` 和 `apply` 就在改动之前报错退出，其他集群的整理也做不了。现在的版本（sha256 `4f7a87defd7da41a1cb045fe2a44ceaf0415f746f907fc18677674f44ac59290`）对每个面板段单独选配置文件：有 `deploy.env` 用它，行为与旧版相同；没有而有 `grafana.env` 时读写其中的 `MODEL_GROUP`；两种都没有时报错，写明集群和目录。这一版同时改了 Grafana 账号的来源（第 2 节）。上面的 sha256 是交付到现场的版本；仓库里的 `arrange_boards.py` 与它只差注释和输出文字（角色名），功能相同。现场要把 `/data/grafana/tools/vllm-pd-boards-clusters/arrange_boards.py` 换成这一版，见 `../site/内网现状.md` 第 9 节第 9 项。
+- **已修复：`arrange_boards.py` 读不了新面板二的集群目录。** 旧版对注册表里每个面板段都读 `<集群目录>/deploy.env` 的 `MODEL_GROUP`；新面板二的集群目录没有 `deploy.env`（`MODEL_GROUP` 在 `grafana.env`），只要注册表有这样的集群、对照表有它的一行，`plan` 和 `apply` 就在改动之前报错退出，其他集群的整理也做不了。现在的版本（sha256 `4f7a87defd7da41a1cb045fe2a44ceaf0415f746f907fc18677674f44ac59290`）对每个面板段单独选配置文件：有 `deploy.env` 用它，行为与旧版相同；没有而有 `grafana.env` 时读写其中的 `MODEL_GROUP`；两种都没有时报错，写明集群和目录。这一版同时改了 Grafana 账号的来源（第 2 节）。上面的 sha256 是交付到现场的版本；仓库里的 `arrange_boards.py` 与它只差注释和输出文字（角色名），功能相同。现场的 `/data/grafana/tools/vllm-pd-boards-clusters/arrange_boards.py` 已于 11-30 换成这一版，见 `../site/内网现状.md` 第 9 节第 9 项。
 - `diff_panel1.py` 的内嵌基线早于 v1.2：用它比较 v1.2 的看板会报约 190 处差异。比较线上看板前，要先用 v1.2 的 `grafana/dashboards/` 重新生成内嵌基线；生成脚本不在本仓库。
 - `test_keep_blocks.py` 在本机运行时通过前几项后不再输出（60 秒超时），未查原因。
 

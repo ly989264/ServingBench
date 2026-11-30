@@ -32,7 +32,7 @@
 
 - test-glm53 由三个角色共用，可以删除重装。删除前确认注册表里仍有 glm53-1 的面板二条目，删除命令不带 `--last`。
 - 线上集群：glm53-0、glm53-1、glm53-2、dsv41-flash-1 至 dsv41-flash-5。
-- Grafana 共用一个账号，读自凭据文件 `/root/.vllm-pd-grafana.env`。该文件由 root 所有、权限 600，只由 role1 维护，role2 和 role3 只读。凭据文件建好之前，用 `/data/grafana/vllm-pd-grafana-panel2/glm53-1/deploy.env`。
+- Grafana 共用一个账号，读自凭据文件 `/root/.vllm-pd-grafana.env`。该文件已在监控机上建好，由 root 所有、权限 600，只由 role1 维护，role2 和 role3 只读。
 
 ## 4. 命名与端口
 

@@ -24,6 +24,11 @@ monitor:
   tools_dir: /data/grafana/tools
   personal_dir: "/data/<个人目录>"
   registry: /root/.vllm-pd-clusters.json
+  credentials_file: "/root/.vllm-pd-grafana.env（-rw-------，11-30 建好）"   # role1 11-30 现场结果
+  tools:   # role1 11-30 现场结果；仓库里的版本与之只差注释和输出文字（角色名）
+    arrange_boards.py: "/data/grafana/tools/vllm-pd-boards-clusters/，sha256 前 16 位 4f7a87defd7da41a；plan：RESULT: OK（没有要改的），未 apply"
+    panel1_upgrade.py: "/data/grafana/tools/vllm-pd-panel1-v1.2/，sha256 前 16 位 51ac8bbf845fd9a6；check：8 个集群 16 张看板都是 v1.2"
+    check_site_state.py: "sha256 前 16 位 c07719f1c144c126"
   docker_network: vllm-pd-monitor
   grafana:
     container: vllm-pd-grafana
@@ -35,7 +40,7 @@ monitor:
       - "/data/<个人目录>/vllm-pd-grafana-panel1/grafana/provisioning -> /etc/grafana/provisioning"
       - "/data/<个人目录>/vllm-pd-grafana-panel1/grafana/dashboards -> /etc/grafana/dashboards"
       - "volume vllm-pd-grafana-data -> /var/lib/grafana"
-    account_source: /data/grafana/vllm-pd-grafana-panel2/glm53-1/deploy.env
+    account_source: /root/.vllm-pd-grafana.env   # 11-30 起；test-glm53 grafana.env 的值取自 glm53-1 面板二的 deploy.env
     folders: 11
     dashboards: 18
     datasources: 10       # Prometheus 8, ClickHouse 2
@@ -156,4 +161,3 @@ unverified:
   - "清理命令的执行情况"
   - "test-glm53 第 6 步 FAIL 项（入库与文档的检查）的原因：需用真实请求复核"
   - "监控机的资源余量"
-  - "现场 arrange_boards.py、panel1_upgrade.py、check_site_state.py 换成新版并建凭据文件 /root/.vllm-pd-grafana.env（arrange_boards.py sha256 前 16 位 4f7a87defd7da41a）；换前查注册表、boards_layout.txt 是否登记 test-glm53，及现场旧版的版本"

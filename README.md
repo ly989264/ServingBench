@@ -38,7 +38,7 @@
 
 由 role1 在内网执行，每一步通过后再做下一步。线上集群只用 role1 在 test-glm53 复核后打过标记 `panel2-v4-online-<VERSION>` 的版本。
 
-1. **test-glm53 验收。** 用真实请求复核第 6 步的失败项，确认采集进程的状态文档持续入库、请求可查、四条告警已加载（[`site/内网现状.md`](site/内网现状.md) 第 9 节第 3、7 项）。上线前先在现场替换三个脚本并建 Grafana 凭据文件 `/root/.vllm-pd-grafana.env`：`panel1/tools/arrange_boards.py` 的修复版能读新面板二的集群目录（[`panel1/README.md`](panel1/README.md) 第 6 节）；面板一升级、`arrange_boards.py` 和检测脚本改从凭据文件读 Grafana 账号，迁移 glm53-1 时 `deploy.env` 改名不再影响它们。
+1. **test-glm53 验收。** 用真实请求复核第 6 步的失败项，确认采集进程的状态文档持续入库、请求可查、四条告警已加载（[`site/内网现状.md`](site/内网现状.md) 第 9 节第 3、7 项）。三个脚本已于 11-30 在现场替换，Grafana 凭据文件 `/root/.vllm-pd-grafana.env` 已建好（[`site/内网现状.md`](site/内网现状.md) 第 9 节第 9 项）：`panel1/tools/arrange_boards.py` 的修复版能读新面板二的集群目录（[`panel1/README.md`](panel1/README.md) 第 6 节）；面板一升级、`arrange_boards.py` 和检测脚本改从凭据文件读 Grafana 账号，迁移 glm53-1 时 `deploy.env` 改名不再影响它们。
 2. **glm53-0、glm53-2 首装。** 两套目前只有面板一。各用注册表里已有的端口基数、独立的 ClickHouse 数据目录、自己的看板和数据源，面板一保留。装完一套，核对抓取和告警、执行 `arrange_boards.py apply`，再装下一套。
 3. **glm53-1 迁移。** 最后做，先演练回退。迁移替换的内容和回退要恢复的内容见下表。
 4. **验收与清理分开。** 每套确认面板一没有退化、新面板二持续入库后，再由 role1 单独决定删除旧表（`drop-old-tables`）和旧诊断文件；回退期内不删。旧表的保留期（`phase_line` 30 天、`diag_event` 15 天）在此期间照常生效。
