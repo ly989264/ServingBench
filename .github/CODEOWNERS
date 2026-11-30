@@ -1,0 +1,32 @@
+# Files role1 reviews. role1 is the code owner; files of role2 and role3 have no code owner.
+# The last matching pattern wins, so a pattern without an owner removes the owner of an earlier, wider one.
+
+/.github/                                @ly989264
+/AGENTS.md                               @ly989264
+/CLAUDE.md                               @ly989264
+/README.md                               @ly989264
+/site/                                   @ly989264
+/site/resources/
+/interface/                              @ly989264
+/panel1/                                 @ly989264
+/panel2-v3/                              @ly989264
+
+# panel2-v4/: the files used to deploy, migrate or remove, and the files that change shared resources
+/panel2-v4/AGENTS.md                     @ly989264
+/panel2-v4/CLAUDE.md                     @ly989264
+/panel2-v4/bin/panel2_cluster.sh         @ly989264
+/panel2-v4/bin/lib.sh                    @ly989264
+/panel2-v4/bin/migrate_deploy_env.sh     @ly989264
+/panel2-v4/bin/monitor_down.sh           @ly989264
+/panel2-v4/bin/uninstall_old.sh          @ly989264
+/panel2-v4/bin/grafana_plugin.sh         @ly989264
+/panel2-v4/bin/fetch_offline.sh          @ly989264
+/panel2-v4/bin/prometheus_job.sh         @ly989264
+/panel2-v4/bin/check_cpu.sh              @ly989264
+/panel2-v4/bin/make_pack.sh              @ly989264
+/panel2-v4/scripts/names.py              @ly989264
+/panel2-v4/scripts/cluster_files.py      @ly989264
+/panel2-v4/scripts/grafana_api.py        @ly989264
+/panel2-v4/scripts/prometheus_merge.py   @ly989264
+/panel2-v4/scripts/safety.py             @ly989264
+/panel2-v4/scripts/uninstall_old.py      @ly989264
