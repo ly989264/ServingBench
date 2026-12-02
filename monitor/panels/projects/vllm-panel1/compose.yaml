@@ -1,0 +1,77 @@
+name: vllm-panel1
+# 本项目全部 Prometheus，每个集群一项。现有集群的容器名、端口、数据卷沿用原名，端口按迁移第 0 步的记录填入。
+x-prometheus: &prometheus
+  image: ${PROMETHEUS_IMAGE}
+  pull_policy: never                       # 镜像不在本机时报错退出，不删除原容器
+  restart: unless-stopped
+  networks: [vllm-pd-monitor]
+  command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --web.enable-lifecycle]
+services:
+  prometheus-dsv41-flash-1:
+    <<: *prometheus
+    container_name: vllm-pd-prometheus-dsv41-flash-1
+    ports: ["<dsv41-flash-1 的端口>:9090"]
+    volumes:
+      - ./clusters/dsv41-flash-1/prometheus:/etc/prometheus:ro
+      - vllm-pd-prometheus-data-dsv41-flash-1:/prometheus
+  prometheus-dsv41-flash-2:
+    <<: *prometheus
+    container_name: vllm-pd-prometheus-dsv41-flash-2
+    ports: ["<dsv41-flash-2 的端口>:9090"]
+    volumes:
+      - ./clusters/dsv41-flash-2/prometheus:/etc/prometheus:ro
+      - vllm-pd-prometheus-data-dsv41-flash-2:/prometheus
+  prometheus-dsv41-flash-3:
+    <<: *prometheus
+    container_name: vllm-pd-prometheus-dsv41-flash-3
+    ports: ["<dsv41-flash-3 的端口>:9090"]
+    volumes:
+      - ./clusters/dsv41-flash-3/prometheus:/etc/prometheus:ro
+      - vllm-pd-prometheus-data-dsv41-flash-3:/prometheus
+  prometheus-dsv41-flash-4:
+    <<: *prometheus
+    container_name: vllm-pd-prometheus-dsv41-flash-4
+    ports: ["<dsv41-flash-4 的端口>:9090"]
+    volumes:
+      - ./clusters/dsv41-flash-4/prometheus:/etc/prometheus:ro
+      - vllm-pd-prometheus-data-dsv41-flash-4:/prometheus
+  prometheus-dsv41-flash-5:
+    <<: *prometheus
+    container_name: vllm-pd-prometheus-dsv41-flash-5
+    ports: ["<dsv41-flash-5 的端口>:9090"]
+    volumes:
+      - ./clusters/dsv41-flash-5/prometheus:/etc/prometheus:ro
+      - vllm-pd-prometheus-data-dsv41-flash-5:/prometheus
+  prometheus-glm53-0:
+    <<: *prometheus
+    container_name: vllm-pd-prometheus-glm53-0
+    ports: ["<glm53-0 的端口>:9090"]
+    volumes:
+      - ./clusters/glm53-0/prometheus:/etc/prometheus:ro
+      - vllm-pd-prometheus-data-glm53-0:/prometheus
+  # glm53-1 继续挂载原目录：旧面板二的工具改写其中的 prometheus.yml。改用新面板二时再改为 ./clusters/glm53-1/prometheus
+  prometheus-glm53-1:
+    <<: *prometheus
+    container_name: vllm-pd-prometheus-glm53-1
+    ports: ["<glm53-1 的端口>:9090"]
+    volumes:
+      - /data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus:/etc/prometheus:ro
+      - vllm-pd-prometheus-data-glm53-1:/prometheus
+  prometheus-glm53-2:
+    <<: *prometheus
+    container_name: vllm-pd-prometheus-glm53-2
+    ports: ["<glm53-2 的端口>:9090"]
+    volumes:
+      - ./clusters/glm53-2/prometheus:/etc/prometheus:ro
+      - vllm-pd-prometheus-data-glm53-2:/prometheus
+volumes:
+  vllm-pd-prometheus-data-dsv41-flash-1: {external: true}
+  vllm-pd-prometheus-data-dsv41-flash-2: {external: true}
+  vllm-pd-prometheus-data-dsv41-flash-3: {external: true}
+  vllm-pd-prometheus-data-dsv41-flash-4: {external: true}
+  vllm-pd-prometheus-data-dsv41-flash-5: {external: true}
+  vllm-pd-prometheus-data-glm53-0: {external: true}
+  vllm-pd-prometheus-data-glm53-1: {external: true}
+  vllm-pd-prometheus-data-glm53-2: {external: true}
+networks:
+  vllm-pd-monitor: {external: true}

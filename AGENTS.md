@@ -8,7 +8,7 @@
 
 | 角色 | 工作内容 |
 |---|---|
-| role1 | 维护面板一、旧面板二、接口一、`site/`，以及 `panel2-v4/` 中用于部署、迁移、卸载和改动共用资源的文件；管理监控机的共用资源，执行线上集群的全部部署，为新面板二的线上版本打标记 |
+| role1 | 维护面板一、旧面板二、接口一、`site/`、`monitor/`，以及 `panel2-v4/` 中用于部署、迁移、卸载和改动共用资源的文件；管理监控机的共用资源，执行线上集群的全部部署，为新面板二的线上版本打标记 |
 | role2 | 参照面板一为其他服务新建同类面板，维护仓库根目录下自己的新目录和 `site/resources/similar-panels.md`，自己部署到内网 |
 | role3 | 开发新面板二的入库进程、ClickHouse 和看板，维护 `panel2-v4/` 中其余的文件和 `site/resources/panel2-v4-test.md`，自己部署到 test-glm53 |
 
@@ -27,22 +27,23 @@
 | 角色 | 可以做 | 不能做 |
 |---|---|---|
 | role1 | 全部；执行第 5 节的命令前先做只读核对 | — |
-| role2 | 部署、升级、删除带自己前缀的资源；经 Grafana API 向自己的顶层文件夹导入看板和数据源；把面板一的 Prometheus 作为数据源读取：建自己的数据源，UID 用自己的前缀并带集群名，地址为 `vllm-pd-prometheus-<集群>:9090` | 写共用注册表；改面板一 Prometheus 的配置；在看板中引用 role1 的数据源 UID `prometheus-<集群>`；向其他文件夹放看板；使用 18100–19990 的端口；执行第 5 节的命令 |
-| role3 | test-glm53 监控机一侧的部署、升级、删除重装，经共用注册表登记，只动 test-glm53 一条 | 在线上集群执行 `panel2-v4/` 的命令；改 test-glm53 的节点、proxy 和采集进程；使用 18190–18199 以外的端口；执行第 5 节的命令 |
+| role2 | 在项目 `other-panel1` 中部署、升级、删除带自己前缀的资源：看板文件放进 `projects/other-panel1/<自己的目录>/`，看板提供者和数据源写进该项目的两个预置文件，执行 `tools/grafana_reload.py`；把面板一的 Prometheus 作为数据源读取：建自己的数据源，UID 用自己的前缀并带集群名，地址为该集群的 Prometheus 容器名加 `:9090` | 改其他项目的文件和 `grafana/provisioning/`；改面板一 Prometheus 的配置；在看板中引用 role1 的数据源 UID；向其他文件夹放看板；使用 `other-panel1` 端口段 20000–20990 以外的端口；执行第 5 节的命令 |
+| role3 | test-glm53 监控机一侧的部署、升级、删除重装，只动项目 `vllm-test-panel2` 中 test-glm53 的文件 | 在线上集群执行 `panel2-v4/` 的命令；改 test-glm53 的节点、proxy 和采集进程；使用 18190–18199 以外的端口；执行第 5 节的命令 |
 
-- test-glm53 由三个角色共用，可以删除重装。删除前确认注册表里仍有 glm53-1 的面板二条目，删除命令不带 `--last`。
+- test-glm53 由三个角色共用，可以删除重装。它的面板一在项目 `vllm-test-panel1`，新面板二在项目 `vllm-test-panel2`。
 - 线上集群：glm53-0、glm53-1、glm53-2、dsv41-flash-1 至 dsv41-flash-5。
+- 监控机上全部面板在 `/data/grafana/panels/` 下，按项目组织，共用一个由 compose 管理的 Grafana；布局、项目和端口段见 `site/内网现状.md` 第 2、3 节，工具见 `monitor/`。
 - Grafana 共用一个账号，读自凭据文件 `/root/.vllm-pd-grafana.env`。该文件已在监控机上建好，由 root 所有、权限 600，只由 role1 维护，role2 和 role3 只读。
 
 ## 4. 命名与端口
 
 | 项 | role1 | role2 | role3 |
 |---|---|---|---|
-| 资源名称（容器、数据卷、目录、看板 UID、数据源 UID） | 以 `vllm-pd-` 开头；面板一的数据源 UID 为 `prometheus-<集群>` | 自己的前缀并带集群名，不用左列两种形式 | test-glm53 上部署包生成的名称，以 `vllm-pd-` 开头、含 `test-glm53`。这些资源是例外，归本角色 |
+| 资源名称（容器、数据卷、目录、看板 UID、数据源 UID） | 整理前已有的沿用原名（`vllm-pd-` 开头，面板一数据源 UID `prometheus-<集群>`）；新增的以项目名开头（`site/内网现状.md` 第 3 节） | 自己的前缀并带集群名，不用左列各种形式 | test-glm53 新面板二部署材料生成的名称，以 `vllm-test-panel2-` 开头、含 `test-glm53`。这些资源是例外，归本角色 |
 | 看板标题 | 「vLLM 服务侧监控面板 …」「vLLM 请求侧拆解面板」 | 不以「vLLM 服务侧监控面板」开头，不与两种面板二标题相同 | 部署包生成的标题 |
-| Grafana 文件夹 | `GLM-5.3`、`dsv4.1-flash` 及其子文件夹 | 自己的顶层文件夹，名称不与已有的顶层文件夹相同 | `GLM-5.3-test` |
-| 端口 | 18100–19990（部署包自动分配的范围） | 从 20000 起，每个集群 10 个，部署前确认空闲 | 18190–18199 |
-| 注册表 | `/root/.vllm-pd-clusters.json` | 自己的注册表文件，由 `VLLM_PD_REGISTRY` 指定 | 共用注册表中的 test-glm53 条目 |
+| Grafana 文件夹 | `GLM-5.3`、`dsv4.1-flash` 及其子文件夹；全部文件夹写在 `grafana/folders.yaml` | 自己的顶层文件夹，名称不与已有的顶层文件夹相同，由 role1 加入 `folders.yaml` | `GLM-5.3-test` |
+| 端口 | 已有集群沿用 18100–18192 中的原端口；新增集群用项目的端口段：`vllm-panel1` 18200–18990、`vllm-test-panel1` 19000–19990、`vllm-panel2` 21000–21990、`vllm-test-panel2` 22000–22990 | `other-panel1` 的端口段 20000–20990，每个集群 10 个，用 `tools/port_check.py` 确认空闲 | 18190–18199 |
+| 注册表 | 不再使用：`/root/.vllm-pd-clusters.json` 只有 glm53-1 旧面板二的工具读取，新集群不登记 | 不写 `/root/.vllm-pd-clusters.json` | 不写 `/root/.vllm-pd-clusters.json` |
 
 ## 5. 危险命令
 
@@ -51,13 +52,15 @@ role1 执行前先做只读核对；role2、role3 不执行。
 | 命令或操作 | 后果 |
 |---|---|
 | `docker system prune`、`docker volume prune`、重启 docker | 影响监控机上的推理容器；删除数据卷 |
-| 重启、停止、重建 `vllm-pd-grafana`；删除或重建 docker 网络 `vllm-pd-monitor` | 全部线上看板不可用 |
+| 重启、停止、重建 `vllm-pd-grafana`（含在 `grafana/` 中执行 `docker compose down`、`up --force-recreate`）；删除或重建 docker 网络 `vllm-pd-monitor` | 全部线上看板不可用 |
+| 往 `grafana/provisioning/` 放文件；预置文件改错后不恢复；含口令的数据源文件权限改为 600 | 全部数据源或提供者的重新加载失败，Grafana 重启时无法启动 |
 | 插件尚未安装时执行 `bin/grafana_plugin.sh`；`bin/monitor_down.sh --last` | 重启共用 Grafana；`--last` 还卸载线上面板二所用的 ClickHouse 插件 |
 | 注册表中没有其他面板二集群时执行 `bin/panel2_cluster.sh remove` | 自动加 `--last`，后果同上 |
-| 手工修改 `/root/.vllm-pd-clusters.json` | 部署脚本和整理脚本读错 |
-| 对 role1 的集群执行 `panel1_cluster.sh add`、`panel1_upgrade.py apply`、`arrange_boards.py apply` | 改动线上看板、文件夹和面板一 Prometheus 的配置 |
+| 手工修改 `/root/.vllm-pd-clusters.json` | glm53-1 旧面板二的工具读错 |
+| 执行已退役的旧面板一工具 `panel1_cluster.sh`、`panel1_upgrade.py`、`arrange_boards.py` | 看板已由预置文件管理，经接口写入被拒绝；可能改动面板一 Prometheus 和文件夹 |
+| `tools/migrate.py` 的任一子命令 | 整理已完成；重跑会改动预置文件、容器和文件夹 |
 | `migrate_deploy_env.sh` 的任一子命令 | 迁移线上面板二；`drop-old-tables` 不可恢复 |
-| 改动 `/data/clickhouse-glm53-1`、`/data/grafana/vllm-timing/`、Grafana 的 provisioning 挂载目录、节点的 `/data/pd-diag/` | 线上面板二或 Grafana 失效 |
+| 改动 `/data/clickhouse-glm53-1`、`/data/grafana/vllm-timing/`、`/data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus/`、节点的 `/data/pd-diag/` | 线上面板二、glm53-1 面板一或其告警失效 |
 | 经 Grafana API 删除或移动不属于自己的看板、数据源、文件夹 | 线上看板丢失 |
 
 ## 6. 交付方式
@@ -73,7 +76,7 @@ role1 执行前先做只读核对；role2、role3 不执行。
 1. 面板二的段严格等于 role1 的 L1/L2/L3 名单。段的增减只经接口一到达，看板不自行加段。
 2. 只显示数据里有的内容：不推断、不分摊、不补算，没有的段留空。
 3. 段名单、显示项和范围由 role1 决定；实现上的取舍写进对应目录的 `README.md`。
-4. role1 对已登记集群执行 add、update、rollback 之后，执行一次 `panel1/tools/arrange_boards.py apply`。
+4. 面板一的看板、数据源和抓取配置由 `monitor/panels/tools/panel1_render.py` 按项目 `.env` 中的版本生成，不手改生成的文件；文件夹只经 `grafana/folders.yaml` 和 `grafana_folders.py` 调整。
 5. 升级脚本只按升级安全设闸，不按测试数据或模拟数据的准确性设闸。
 6. 看板的布局：
    - 图例放在图下方；

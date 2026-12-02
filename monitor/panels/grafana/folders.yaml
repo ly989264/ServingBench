@@ -1,0 +1,7 @@
+# Grafana 文件夹布局。改后执行 tools/grafana_folders.py
+# 迁移第 1 步用第 0 步导出的 folders.yaml 替换本文件，UID 都是现有文件夹的 UID。格式：
+#   - {uid: <UID>, title: <名称>}                    顶层文件夹
+#   - {uid: <UID>, title: <名称>, parent: <上级 UID>}  下级文件夹，写在上级之后
+folders:
+  - {uid: <现有 UID>, title: GLM-5.3}
+  - {uid: <现有 UID>, title: glm53-0, parent: <GLM-5.3 的 UID>}

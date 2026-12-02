@@ -2,6 +2,8 @@
 
 # 面板一：服务侧 Prefill / Decode 看板
 
+> 面板整理（2026-12-01）之后，监控机上的面板一由项目 `vllm-panel1`、`vllm-test-panel1` 管理：`pack/` 打出的部署包解到 `/data/grafana/panels/releases/<项目>/<版本>/`，由 [`monitor/panels/tools/panel1_render.py`](../monitor/panels/tools/panel1_render.py) 生成各集群的看板和抓取配置。本文第 2–5 节（`bin/panel1_cluster.sh`、`tools/panel1_upgrade.py`、`tools/arrange_boards.py`、`tools/make_inventories.py` 的用法）是整理前的方式，这些工具已在现场退役；现在的做法见 [`../site/内网现状.md`](../site/内网现状.md) 第 7 节。第 7 节（照此新建一类面板）仍然适用。
+
 面板一是每个集群两张 Grafana 看板（Prefill、Decode），数据来自该集群自己的一个 Prometheus 容器。Prometheus 抓取各 vLLM 实例 API server 的 `/metrics`、各机器的 npu-exporter 与 node_exporter、Mooncake master。线上 8 个集群（glm53-0、glm53-1、glm53-2、dsv41-flash-1 … 5）都是部署包 v1.2。现场的端口、目录和看板清单见 [`../site/内网现状.md`](../site/内网现状.md) 第 3.1 节。
 
 ## 1. 组成
