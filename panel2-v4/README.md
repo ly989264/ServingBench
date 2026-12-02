@@ -28,6 +28,7 @@ v4.2 起的源码在 [`v4.2/`](v4.2/)，本节和第 1–4 节说明它。本目
 | `pd-diag-fetcher/` | proxy 容器 `/data/pd-diag/fetcher/` | 采集进程及其检查脚本 `fetcher_check.py`；`interface/pd_diag_v1/` 与仓库根目录 `interface/pd_diag_v1/` 相同 |
 | `functest/` | 集群各机器、监控机的宿主机 | 功能测试 `panel2_functest.py` 和说明；P 侧 KV 读取段的逐层只读核对 `panel2_pload_check.py` 和说明 |
 | `link-probe/` | 监控机、各集群 proxy 所在机器的宿主机 | 链路探测脚本：部署前核对网络连通，以及请求速率、代理设置和可用内存 |
+| `site/panel2_patch_precheck.py`、`site/集群侧补丁提前检查使用说明.zh-CN.md` | glm53-0、glm53-1、glm53-2 每台机器的宿主机 | 集群侧补丁提前检查：上线之前只读核对现有的 vLLM 容器或备份镜像，判定由发布包中 `pd_diag_node.py` 的 `precheck` 函数完成 |
 | `site/glm53_面板二v4.2.3上线操作单.zh-CN.md`、`site/old_panel2_cleanup.py` | — | glm53-0、glm53-1、glm53-2 以新建容器方式部署 v4.2.3 的操作单；卸载 glm53-1 旧面板二的清理脚本（含回退时移回节点侧目录的 `node restore`） |
 | `site/test-glm53_面板二部署操作单.zh-CN.md` | — | test-glm53 全新部署 v4.2.1 的操作单 |
 | `site/test-glm53_面板二v4.2到v4.2.1增量更新操作单.zh-CN.md` | — | 已部署 v4.2 的 test-glm53 不停机更新到 v4.2.1 的操作单 |
@@ -92,6 +93,7 @@ bash panel2-v4/v4.2/tests/v42/make_panel2_release.sh <诊断补丁目录> <Moonc
 | P 侧 wait_for_transfer 为空时的逐层核对 | `v4.2/functest/P侧读取段核对说明.zh-CN.md` |
 | glm53-0、glm53-1、glm53-2 以新建容器方式部署 v4.2.3（含卸载 glm53-1 的旧面板二） | `v4.2/site/glm53_面板二v4.2.3上线操作单.zh-CN.md` |
 | 部署前核对网络连通、请求速率、代理设置和可用内存 | `v4.2/link-probe/使用说明.zh-CN.md` |
+| 上线之前提前核对集群侧补丁（vLLM、vllm-ascend、Mooncake） | `v4.2/site/集群侧补丁提前检查使用说明.zh-CN.md` |
 
 操作单中的「材料」指由第 2 节生成的发布包和本仓库中的 `panel2_check.py`、`functest/`；上线操作单另有 `link-probe/`、`old_panel2_cleanup.py` 和 `monitor/vllm-panel2/`。
 
