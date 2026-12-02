@@ -1009,7 +1009,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="采集进程")
+    ap = argparse.ArgumentParser(description="T62 采集进程")
     ap.add_argument("--config", required=True, help="fetcher.json 的路径；写出队列等都在它所在的目录")
     a = ap.parse_args()
     Fetcher(a.config).run()

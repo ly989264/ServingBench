@@ -71,6 +71,7 @@ cat > "$S/MANIFEST.txt" <<EOF
   cluster/SHA256SUMS            cluster/ 下各文件的 SHA-256，pd_diag_node.py precheck 核对
 EOF
 sums "$S"
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$OUT" -cf "$OUT/panel2-$VER.tar" "$VER"
+# owner root:root (uid and gid 0) for every member, so that root unpacking keeps no build-machine uid
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --uid 0 --gid 0 --uname root --gname root -C "$OUT" -cf "$OUT/panel2-$VER.tar" "$VER"
 (cd "$OUT" && shasum -a 256 "panel2-$VER.tar" > "panel2-$VER.tar.sha256")
 echo "$OUT/panel2-$VER.tar $(cut -c1-16 "$OUT/panel2-$VER.tar.sha256")；$(wc -l < "$S/SHA256SUMS" | tr -d ' ') 个文件"

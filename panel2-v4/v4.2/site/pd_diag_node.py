@@ -40,7 +40,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 # v4.2.1 changes only the segment definition and the fetcher (update-segments); what install puts into the containers,
 # the backup, the kit and the logs keep the v4.2 paths and names, so check and rollback work on a v4.2 installation.
-RELEASE = "v4.2.1"
+# v4.2.2 changes only the two read-only status queries (here and fetcher_check.py) to connect directly.
+RELEASE = "v4.2.2"
 VERSION = "v4.2"
 # segments.json of the releases (sha256): update-segments replaces only one of these in a container
 SEGMENTS_KNOWN = {"3e989a948dc6b6f1b12a0532df7ca7a37999d0f830de004e72662bf3f29345f8": "v4.2"}
@@ -459,7 +460,10 @@ def container_install(n, conf, o):
 PROBE_PORTS = ("import socket,sys\nres=[]\nfor t in sys.argv[1:]:\n h,p=t.rsplit(':',1)\n s=socket.socket();s.settimeout(3)\n"
                " try:\n  s.connect((h,int(p)));res.append(t+' open')\n except ConnectionRefusedError:\n  res.append(t+' refused')\n"
                " except OSError as e:\n  res.append(t+' '+type(e).__name__)\n finally:\n  s.close()\nprint('\\n'.join(res))")
-STATUS = ("import json,sys,urllib.request\ntry:\n with urllib.request.urlopen('http://127.0.0.1:%d/pd_diag/v1/status',timeout=5) as r:\n"
+# direct connection: a proxy set in the container's environment (http_proxy and the like) is not used for 127.0.0.1
+STATUS = ("import json,sys,urllib.request\n"
+          "urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))\n"
+          "try:\n with urllib.request.urlopen('http://127.0.0.1:%d/pd_diag/v1/status',timeout=5) as r:\n"
           "  print(json.dumps(json.loads(r.read().decode('utf-8'))))\nexcept Exception as e:\n print('ERR '+type(e).__name__+' '+str(e)[:120])"
           % FETCHER_PORT)
 

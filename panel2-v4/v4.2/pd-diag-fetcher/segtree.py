@@ -36,14 +36,14 @@ class Node:
         # "parallel": overlaps other segments in time (EngineCore and Worker wrappers around the steps); listed below the
         # side's total, never added to it, drawn on the timeline beside the segments it overlaps.
         self.parallel = bool(raw.get("parallel"))
-        # "compare": a comparison row (vLLM's own figure, or the receive thread's wall clock), placed right after the
+        # T56: "compare": a comparison row (vLLM's own figure, or the receive thread's wall clock), placed right after the
         # segments it compares with, never a segment: no share of the side's total, not in the bars, the sum checks or the
         # timeline. "outside_total": a segment that overlaps others in time (host time beside device time, the overhead
         # A/B's host variant): shown, no share, not added into the side's first-level sums or bars.
         self.compare = bool(raw.get("compare"))
         self.outside_total = bool(raw.get("outside_total")) or self.compare
-        # "from_level": the lowest PD_DIAG_LEVEL (1, 2, 3) at which the patches record this segment; a request whose
-        # side ran below it has no value here by design ("未采"), which the dashboard, the 有值 / 请求 column and coverage tell
+        # T58: "from_level": the lowest PD_DIAG_LEVEL (1, 2, 3) at which the patches record this segment; a request whose
+        # side ran below it has no value here by design ("未采"), which the dashboard, the T55 column and coverage tell
         # apart from a missing value. Default 1 (recorded at every level); never below the parent's.
         self.from_level = raw.get("from_level", parent.from_level if parent is not None else 1)
         if self.from_level not in (1, 2, 3) or (parent is not None and self.from_level < parent.from_level):
@@ -53,7 +53,7 @@ class Node:
         # "first" | "rest"} (the range of a request-level record's per-call list whose execution_id is the request's first
         # step, and the total minus it); null means the log has nothing for the segment, and it stays empty.
         # Under "proxy" (v3.1-extra) only {"proxy": <field>}: a field of the proxy's line for the request (vllm_pd.proxy_line).
-        # {"interval": {"from": <request field>, "to": <request field>, "minus": <request field>}}: the time from one
+        # T84: {"interval": {"from": <request field>, "to": <request field>, "minus": <request field>}}: the time from one
         # monotonic point to another, both request fields ending in _mono_ns (they may come from different records of the
         # same side and attempt), less a request field in ms; empty when either point is missing or "to" is before "from".
         # The fields are checked against the "request" section by Tree.
@@ -144,7 +144,7 @@ class Tree:
             if a["id"] not in self.acc_ids:
                 self.acc_ids.append(a["id"])
         self.request_fields = raw.get("request", {})
-        # a request field is {"event", "where", "field"} or {"event", "where", "ranges_until": {"ranges", "until"}}
+        # T84: a request field is {"event", "where", "field"} or {"event", "where", "ranges_until": {"ranges", "until"}}
         # (the sum of duration_ns of the record's ranges that ended no later than the field "until", in ms). A field whose
         # name ends in _mono_ns is a monotonic clock reading kept as an integer, never turned into ms.
         for k, spec in self.request_fields.items():

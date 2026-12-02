@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""test-glm53 面板二 v4.2.1 功能测试：部署操作单第 17 步完成后，确认面板二整条链路工作正常。
+"""面板二功能测试（v4.2.1 起）：部署或上线完成后，确认面板二整条链路工作正常。
 
   python3 -I -S -B panel2_functest.py send <服务入口> [--count 20]
-      在 proxy 所在机器上执行：向 test-glm53 的服务入口（http://<地址>:<端口>）依次发送固定数量的请求（缺省 20 个）。
+      在 proxy 所在机器上执行：向集群的服务入口（http://<地址>:<端口>）依次发送固定数量的请求（缺省 20 个）。
       唯一会产生业务请求的子命令；不写文件。
   python3 -I -S -B panel2_functest.py node <集群配置文件> --node <本机地址> [--minutes 15]
       在集群每台机器上执行（只读）：本机各实例的诊断记录接口应答，最近 N 分钟的诊断记录为新格式（含入队等待所需的两个时刻）；
@@ -395,7 +395,7 @@ def fetcher_checks(conf, minutes):
 
 def cmd_node(o, conf_path, addr, minutes):
     if not os.path.isfile(conf_path):
-        o.check(False, "", "没有集群配置文件 %s（部署操作单第 3 步写的文件）" % conf_path)
+        o.check(False, "", "没有集群配置文件 %s（操作单中写集群配置文件的一步写的文件）" % conf_path)
         return
     conf = load_conf(conf_path)
     here = [n for n in conf["nodes"] if n["addr"] == addr]
@@ -475,8 +475,8 @@ class Grafana:
         return err, names, cols
 
 
-def ingest_status(container):
-    code = "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:18191/status',timeout=5).read().decode())"
+def ingest_status(container, port):
+    code = "import urllib.request as u;print(u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:%s/status',timeout=5).read().decode())" % port  # direct connection, no proxy from the container's environment
     rc, out, err = run(["docker", "exec", container, "python3", "-I", "-c", code], timeout=30)
     try:
         return json.loads(last(out))
@@ -556,7 +556,8 @@ def monitor_checks(p, minutes):
     cdir = os.path.join(p["prj"], "clusters", p["cluster"])
     ingest = "%s-ingest-%s" % (p["name"], p["cluster"])
     rc, out, _ = run(["docker", "inspect", ingest, "--format", "{{.State.Status}}"])
-    st = ingest_status(ingest) if out.strip() == "running" else {"_error": "容器状态 %s" % (out.strip() or "不存在")}
+    port = env_file(os.path.join(cdir, "clickhouse.env")).get("INGEST_STATUS_PORT") or "18191"
+    st = ingest_status(ingest, port) if out.strip() == "running" else {"_error": "容器状态 %s" % (out.strip() or "不存在")}
     age = st.get("last_doc_age_seconds")
     good = "_error" not in st and st.get("fetch_failures") == 0 and not st.get("blocked") and age is not None and age <= 180
     res.append((good, "入库进程 %s：在读取采集进程，没有停止读取，最近一份文档距今 %.0f 秒，已写入请求文档 %s 份" % (
@@ -621,7 +622,7 @@ def monitor_checks(p, minutes):
 def cmd_monitor(o, prj, cluster, minutes):
     prj = os.path.abspath(prj)
     if not os.path.isfile(os.path.join(prj, "clusters", cluster, "grafana.env")):
-        o.check(False, "", "%s 中没有集群 %s 的文件（部署操作单第 13 步放入）" % (prj, cluster))
+        o.check(False, "", "%s 中没有集群 %s 的文件（部署或上线操作单中放入项目文件的一步放入）" % (prj, cluster))
         return
     p = {"prj": prj, "name": os.path.basename(prj), "cluster": cluster}
     for ok, good, bad in wait_all(lambda: monitor_checks(p, minutes)):

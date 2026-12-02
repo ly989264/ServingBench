@@ -14,6 +14,9 @@ import json
 import sys
 import urllib.request
 
+# Direct connection only: a proxy set in the environment (http_proxy and the like) is not used for the fetcher's address.
+urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
+
 INTERFACE = "pd_diag/v1"
 LAST_OK_LIMIT = 35       # fetch_backoff_max_seconds (30 by default) plus the fetch timeout and a margin
 BEHIND_LIMIT = 150       # incomplete_idle_seconds (120 by default) plus a margin

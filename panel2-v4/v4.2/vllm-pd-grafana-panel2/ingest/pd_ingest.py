@@ -532,7 +532,7 @@ def start_status_server(ing, port):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="入库进程")
+    ap = argparse.ArgumentParser(description="T62 入库进程")
     ap.add_argument("action", choices=("run", "init", "check", "drop-old"))
     ap.add_argument("--dir", required=True, help="集群目录：ingest.json 和 clickhouse.env 所在的目录")
     a = ap.parse_args()

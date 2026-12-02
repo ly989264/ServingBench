@@ -26,7 +26,7 @@ from segdef import PACK, Reader, Tree, check_interface, contract_rows, grafana_e
 from board_names import PANEL1, rewrite_board  # noqa: E402
 
 DOC = "vllm_pd.request_doc"
-# the dashboard variable "层级" (1, 2, 3): rows, spans and Top-20 detail columns deeper than it are not shown.
+# T58: the dashboard variable "层级" (1, 2, 3): rows, spans and Top-20 detail columns deeper than it are not shown.
 LEVEL = "${level}"
 # Top-20 detail columns: an L2 name ends with one zero-width space, an L3 name with two (column_name); a column whose name
 # has ${level} or more of them is left out by the panel's "filter fields by name" (checked on Grafana 12.4.2).
@@ -72,7 +72,7 @@ def col(alias, name):
 
 def side_total(tree, role, alias="s"):
     """P 合计 / D 合计, as the request document has them (latency_ms.p_total, d_total): P's includes the proxy segments
-    measured on the proxy, D's is its API server's own (C5). Empty when the side has none."""
+    measured on the proxy (T64 item 5), D's is its API server's own (C5). Empty when the side has none."""
     own = col(alias, "p_total_ms" if role == "prefill" else "d_total_ms")
     return f"if({own} > 0, {own}, NULL)"
 
@@ -117,8 +117,8 @@ class Row:
     def __init__(self, label, source, expr, procs, opt=False, share=True, rest=False, columns=(), depth=1, lvl=1, kind="seg"):
         self.label, self.source, self.expr, self.procs = label, source, expr, procs
         self.opt, self.share, self.rest, self.columns = opt, share, rest, columns
-        self.depth, self.lvl = depth, lvl      # the segment's depth (层级) and from_level (the lowest PD_DIAG_LEVEL that records it)
-        # "seg", "else", "total", or "header" (a group's title row in the two segment tables: a name, blank cells)
+        self.depth, self.lvl = depth, lvl      # T58: the segment's depth (层级) and from_level (the lowest PD_DIAG_LEVEL that records it)
+        # T64: "seg", "else", "total", or "header" (a group's title row in the two segment tables: a name, blank cells)
         self.kind = kind
 
 
@@ -139,7 +139,7 @@ def tree_label(node):
 
 def seg_share(node):
     """Whether a segment's row takes a share of its side's total: not the background, comparison rows or segments outside
-    the total; a proxy segment with a src only on P (P 合计 includes it; D 合计 is the API server's own, C5)."""
+    the total; a proxy segment with a src only on P (T64 item 5: P 合计 includes it; D 合计 is the API server's own, C5)."""
     if node.phase == "background" or node.outside_total:
         return False
     if node.phase == "proxy" and node.src:
@@ -147,7 +147,7 @@ def seg_share(node):
     return True
 
 
-# the segment tables group a side's rows under title rows; the group's segments sit one level in.
+# T64 (items 7, 10): the segment tables group a side's rows under title rows; the group's segments sit one level in.
 GROUP_BACK, GROUP_FIRST, GROUP_REST = "后台任务", "第一步", "第二步起 · 每步"
 # The step words of the D segments' names (forward（第一步）): a table row under its group's title row goes without them.
 STEP_SUFFIX = re.compile(r"（(第一步|第二步起)）$")
@@ -185,7 +185,7 @@ def sum_expr(nodes, alias=None):
 
 
 def else_expr(tree, role, alias=None):
-    """per request, the side's total minus its first-level segments that take a share (empty counts 0); no
+    """T64 item 2: per request, the side's total minus its first-level segments that take a share (empty counts 0); no
     sub-segments, comparison rows, background or segments outside the total. Empty when the side has no
     core_summary[request] for the request (rlv = 0, levels_sql); below 0 it is 0."""
     kids = share_tops(tree, role)
@@ -286,7 +286,7 @@ def bar_series(tree, role):
     """(series name, top-level node) for the stacked bars and the largest-stage column: the segment's full label, the same
     name as in the distribution tables, so host-side timing and first or later steps read the same everywhere."""
     side = tree.sides[role]
-    # comparison rows and segments outside the total overlap the others; a bar of them would count time twice.
+    # T56: comparison rows and segments outside the total overlap the others; a bar of them would count time twice.
     return [(n.label, n) for n in side["ttft"] + side["tpot"] if not n.outside_total]
 
 
@@ -312,7 +312,7 @@ def proxy_cols(tree, role):
 
 
 def levels_sql(where):
-    """each request's PD_DIAG_LEVEL per side, as its document has them (diag_level: 0 for a side the request has no
+    """T58: each request's PD_DIAG_LEVEL per side, as its document has them (diag_level: 0 for a side the request has no
     instance on, 3 for a side whose records carry no level). 0 also for a side whose core_summary[request] did not
     arrive (an incomplete document lists it in missing), as before; level_of() takes 0 as 3. One row per request."""
     side_lv = "toUInt8(if(has(missing, 'required: {s} core_summary[request]'), 0, {c}))"
@@ -348,11 +348,11 @@ def dist_parts(tree, rows, role, s_cte="s"):
     # Only the columns used here come along from the window's requests (s is sampled already, see s_window_cte).
     keep = ", ".join(["request_id", total] + [n.column for n in tree.sides[role]["proxy"]])
     lcol = "p_level" if role == "prefill" else "d_level"
-    # n: the requests with a value in the segment; n_all: the requests the segment could have (finished on this side;
+    # n: the requests with a value in the segment; n_all (T55): the requests the segment could have (finished on this side;
     # for a later-step row, with at least one step after the first). The aggregates skip NULL, so they read as before.
-    # a request whose side ran below the segment's from_level cannot have it: it counts in n_skip ("未采"), not in
+    # T58: a request whose side ran below the segment's from_level cannot have it: it counts in n_skip ("未采"), not in
     # n_all, and skip_lv is the highest such level.
-    # the share is the segment's time over those n_all requests (empty counts 0) divided by their total
+    # T64 (乙): the share is the segment's time over those n_all requests (empty counts 0) divided by their total
     # (ssum / tsum) over the same requests on every row, later-step rows included (a request without later steps counts 0
     # there), so the first-level rows and else add up to the total; rlv is the side's level as levels_sql has it (0: no
     # core_summary[request]), for the else row.
@@ -391,7 +391,7 @@ def steps_sql(tree, role, label):
     )
 
 
-HDR = -1   # what a title row's cells hold; the segment tables map it to a blank (style_segment_table)
+HDR = -1   # T64: what a title row's cells hold; the segment tables map it to a blank (style_segment_table)
 
 
 def hdr_of(rows, idx):
@@ -403,12 +403,12 @@ def cell(rows, idx, expr):
     return f"if({hdr_of(rows, idx)} = 1, {HDR}, {expr})"
 
 
-DIST_GAUGE_MIN = 100     # the share gauge still readable
-NUM_W, NUM_MIN = 98, 88  # the quantile and mean columns; 88 px still holds 0.0663 ms
+DIST_GAUGE_MIN = 100     # T56: the share gauge still readable
+NUM_W, NUM_MIN = 98, 88  # T64 item 4: the quantile and mean columns; 88 px still holds 0.0663 ms
 TABLE_W = 772            # what a half-width table holds on the board's 1600 px page (Grafana 12.4.2, the lab's measurement)
-HAS_VALUE = "有值 / 请求"   # how many of the window's requests have a value in the row, out of those that could
-HAS_VALUE_W = 143      # room for "999 / 999，未采 99"
-# the column is hidden unless grafana.env says BOARD_HAS_VALUE=1 (bin/has_value.sh show | hide)
+HAS_VALUE = "有值 / 请求"   # T55: how many of the window's requests have a value in the row, out of those that could
+HAS_VALUE_W = 143      # T64: room for "999 / 999，未采 99"
+# T64 item 3: the column is hidden unless grafana.env says BOARD_HAS_VALUE=1 (bin/has_value.sh show | hide)
 SHOW_HAS_VALUE = False   # main() sets it from grafana.env
 GROUP_BG = "rgba(87, 148, 242, 0.22)"
 
@@ -435,7 +435,7 @@ def take(panel, need, name, floor):
 
 
 def style_segment_table(panel, rows, dist):
-    """a segment table's title rows (one background over the row, blank cells) and its widths. A distribution table:
+    """T64: a segment table's title rows (one background over the row, blank cells) and its widths. A distribution table:
     p50, p90, p99, 均值 at NUM_W and 有值 / 请求 wide enough for its text (hidden unless SHOW_HAS_VALUE); the room comes from
     the name column (down to its longest name), then the share gauge (down to DIST_GAUGE_MIN), then the four number
     columns (down to NUM_MIN). A single-request table keeps its widths, the name column as wide as its longest name."""
@@ -471,7 +471,7 @@ def style_segment_table(panel, rows, dist):
 
 
 def has_value_expr(d, hdr="0"):
-    """"k / n"; "k / n，未采 m" when m requests ran below the segment's level; "未采 m" when all did.
+    """T55 + T58 + T64 item 8: "k / n"; "k / n，未采 m" when m requests ran below the segment's level; "未采 m" when all did.
     「未采」 is written only here, every number in it a count of requests; the number cells show 「—」 as for no value."""
     return (f"multiIf({hdr} = 1, '{HDR}', ifNull({d}.n_all, 0) = 0 AND ifNull({d}.n_skip, 0) > 0, concat('未采 ', toString({d}.n_skip)), "
             f"ifNull({d}.n_all, 0) = 0, NULL, "
@@ -514,7 +514,7 @@ def request_rows(tree, rows, role):
 
 
 def detail_ms(rows):
-    """a segment the request's side did not record at its level is empty, its name as always."""
+    """T64 item 8: a segment the request's side did not record at its level is empty, its name as always."""
     return f"if(r.sl < {arr(x.lvl for x in rows)}[r.idx], NULL, r.ms)"
 
 
@@ -609,7 +609,7 @@ def column_name(node):
         for w in STEP_WORDS:
             name = name.replace(w, "")
         return name
-    # one zero-width space per level below L1, for the panel's filter on the 层级 variable (LEVEL_COL_RE)
+    # T58: one zero-width space per level below L1, for the panel's filter on the 层级 variable (LEVEL_COL_RE)
     return ".".join(node.path[1:]) + "\u200b" * (node.depth - 1)
 
 
@@ -639,7 +639,7 @@ def timeline(tree):
     empty = "CAST([], 'Array(Map(String, String))')"
 
     def span(name, parent, svc, base, off, dur, tags=empty, depth=1):
-        # the 7th element is the segment's depth; the spans below the 层级 variable are left out
+        # T58: the 7th element is the segment's depth; the spans below the 层级 variable are left out
         return f"tuple('{name}', '{parent}', '{svc}', toFloat64({base}) + toFloat64({off}), toFloat64({dur}), {tags}, toUInt8({depth}))"
 
     spans = []
@@ -690,7 +690,7 @@ def timeline(tree):
     spans.append(span("decode", "request", "decode", db, "0", "s.d_total_ms"))
     off = "0"
     for top in d["ttft"]:
-        # comparison rows are not spans of the request; a segment outside the total is drawn where it starts but does
+        # T56: comparison rows are not spans of the request; a segment outside the total is drawn where it starts but does
         # not move the next one, as it overlaps the segments beside it.
         if top.compare:
             continue
@@ -871,7 +871,7 @@ def build_board(tree):
     )
     tl = board["templating"]["list"]
     if not any(v["name"] == "level" for v in tl):
-        # 层级 (1, 2, 3), default 3 (the user's choice): how deep the distribution tables, the single-request page and
+        # T58: 层级 (1, 2, 3), default 3 (the user's choice): how deep the distribution tables, the single-request page and
         # the Top-20 detail tables go
         at_v = next((i + 1 for i, v in enumerate(tl) if v["name"] == "instance"), len(tl))
         tl.insert(at_v, {"name": "level", "label": "层级", "type": "custom", "query": "1,2,3", "hide": 0, "multi": False, "includeAll": False,
