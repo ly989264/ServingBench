@@ -1,6 +1,6 @@
 # panel2-v4/：按文件划分
 
-本目录是新面板二的监控机侧。文件按下表划分。
+本目录是新面板二。现行版本 v4.2 的源码在 `v4.2/`，含监控机侧和集群侧；`v4.2/` 以外的文件是上一版 v4.0-extra，已被取代，只作参考。文件按下表划分，`v4.2/` 中的文件按同一标准归属（见「`v4.2/` 中的文件」）。
 
 | 归属 | 标准 |
 |---|---|
@@ -32,7 +32,16 @@
 | 检查与诊断 | `bin/verify.sh`、`scripts/verify_panel2.py`、`bin/postdeploy_check.sh`、`scripts/postdeploy.py`、`bin/coverage.sh`、`scripts/coverage.py`、`bin/diag.sh`、`scripts/diag.py`、`docs/` |
 | 版本与说明 | `VERSION`、`README.md`、`.gitignore` |
 
-`README.md` 第 4 节中 role1 文件的命令说明和第 7 节（迁移），由 role1 修改。
+## `v4.2/` 中的文件
+
+| 归属 | 文件 |
+|---|---|
+| role1 | `site/`（集群侧脚本、`lib/node_agent.py`、`node.conf.example`、两份操作单）；`pd-diag-fetcher/`（采集进程，运行在 proxy 容器中）；`vllm-pd-grafana-panel2/node/`、`vllm-pd-grafana-panel2/profiles/`（节点文件和段定义，装入 vLLM 容器）；`monitor/vllm-test-panel2/`、`monitor/rollback/`（项目文件）；`vllm-pd-grafana-panel2/scripts/fill_cluster.py`；`tests/v42/make_panel2_release.sh`（出包） |
+| role3 | `vllm-pd-grafana-panel2/ingest/`、`vllm-pd-grafana-panel2/clickhouse/`、`vllm-pd-grafana-panel2/scripts/generate.py`、`segdef.py`、`board_names.py`、`vllm-pd-grafana-panel2/grafana/`；`monitor/panel2_check.py`；`functest/` |
+
+`pd-diag-fetcher/interface/pd_diag_v1/` 与仓库根目录的 `interface/pd_diag_v1/` 逐字节相同，随接口一由 role1 修改。
+
+`README.md` 第 5.4 节中 role1 文件的命令说明和第 5.7 节（迁移），由 role1 修改。
 
 ## role3 在内网
 

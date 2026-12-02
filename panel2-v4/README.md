@@ -1,10 +1,74 @@
-# 面板二（新方案，v4.0-extra）的监控机侧
+# 新面板二
 
-状态：test-glm53 已部署（v4.0-extra，2026-11-28），待验收；线上集群尚未使用。本目录按文件划分（见 `AGENTS.md`）：部署、迁移、卸载和改动共用资源的文件归 role1，其余归 role3。role3 在 test-glm53 上部署；role1 复核后打标记 `panel2-v4-online-<VERSION>`，线上集群只用打过标记的版本。
+## 现状
+
+| 集群 | 版本 | 状态 |
+|---|---|---|
+| test-glm53 | v4.2 | 已部署：监控机侧在项目 `vllm-test-panel2`，集群侧为诊断补丁、Mooncake 替换库 v4、节点文件和采集进程 |
+| test-glm53 | v4.2.1 | 待现场按增量更新操作单升级（不停机） |
+| 线上集群 | — | 尚未使用；线上只用 role1 打过标记 `panel2-v4-online-<VERSION>` 的版本 |
+
+v4.2 起的源码在 [`v4.2/`](v4.2/)，本节和第 1–4 节说明它。本目录中 `v4.2/` 以外的文件和第 5 节是上一版 v4.0-extra（集群目录与注册表方式），已被 v4.2 取代，只作参考，不再用于部署。
+
+## 1. v4.2 的组成
+
+诊断记录的传输路径与接口不变：各 vLLM 实例的日志过滤器把诊断记录留在实例内存中的缓冲区里；proxy 容器中的采集进程读取各实例和 proxy 的记录，合成请求文档，经接口一（`pd_diag/v1`，端口 9300）提供；监控机上的入库进程读取文档写进 ClickHouse，生成看板任务按库中的段定义写出看板文件，由 Grafana 的预置文件读取。
+
+| 目录或文件（`v4.2/` 下） | 运行位置 | 作用 |
+|---|---|---|
+| `vllm-pd-grafana-panel2/ingest/pd_ingest.py` | 监控机，项目 compose 的服务 `ingest-<集群>`、`init-<集群>` | 入库进程；建表任务 |
+| `vllm-pd-grafana-panel2/scripts/generate.py`、`segdef.py`、`board_names.py`，`grafana/board_style.json` | 监控机，一次性任务 `board-<集群>` | 按库中的段定义写出看板文件 |
+| `vllm-pd-grafana-panel2/scripts/fill_cluster.py` | 监控机 | 新增集群时填写项目文件：版本与镜像、采集进程地址、文件夹 UID、三个 ClickHouse 口令 |
+| `vllm-pd-grafana-panel2/clickhouse/` | 监控机 | 表结构 `schema.sql`、两个账号的模板 `users.sql`、服务配置 `config.d/` |
+| `monitor/vllm-test-panel2/` | 监控机 `/data/grafana/panels/projects/vllm-test-panel2/` | test-glm53 的项目文件：`compose.yaml`、`env.example`、Grafana 预置文件、`clusters/test-glm53/` 的配置模板（口令为占位符，由 `fill_cluster.py` 填写） |
+| `monitor/rollback/` | 监控机 | 回退时恢复的预置文件 |
+| `monitor/panel2_check.py` | 监控机宿主机 | 检查脚本：部署和更新各步的只读核对 |
+| `site/pd_diag_node.py`、`site/lib/node_agent.py`、`site/node.conf.example` | 集群每台机器的宿主机 | 集群侧脚本：`precheck`、`install`、`start-fetcher`、`stop-fetcher`、`check`、`rollback`、`update-segments`；在各 vLLM 容器中由 `node_agent.py` 执行安装与还原 |
+| `vllm-pd-grafana-panel2/node/`、`vllm-pd-grafana-panel2/profiles/glm53/segments.json` | 各 vLLM 容器 `/data/pd-diag/conf/` | 节点文件：日志过滤器、日志配置、段定义 |
+| `pd-diag-fetcher/` | proxy 容器 `/data/pd-diag/fetcher/` | 采集进程及其检查脚本 `fetcher_check.py`；`interface/pd_diag_v1/` 与仓库根目录 `interface/pd_diag_v1/` 相同 |
+| `functest/` | 集群各机器、监控机的宿主机 | 功能测试 `panel2_functest.py` 和说明 |
+| `site/test-glm53_面板二部署操作单.zh-CN.md` | — | test-glm53 全新部署 v4.2.1 的操作单 |
+| `site/test-glm53_面板二v4.2到v4.2.1增量更新操作单.zh-CN.md` | — | 已部署 v4.2 的 test-glm53 不停机更新到 v4.2.1 的操作单 |
+| `tests/v42/make_panel2_release.sh` | 开发机 | 生成发布包 |
+
+不在本仓库的部分：诊断补丁（vLLM、vllm-ascend、Mooncake 连接器）及其预检、Mooncake 替换库 v4 及换库前核对脚本、proxy 补丁、运行镜像。
+
+## 2. 生成发布包
+
+仓库只放源码，不放发布包和镜像。发布包 `panel2-<版本>.tar` 由 `make_panel2_release.sh` 从 `v4.2/` 生成：
+
+```bash
+bash panel2-v4/v4.2/tests/v42/make_panel2_release.sh <诊断补丁目录> <Mooncake 替换库 libmooncake_store.so> <mooncake_precheck.py> <空的输出目录> v4.2.1
+```
+
+- 诊断补丁目录须带它自己的 `SHA256SUMS`，脚本先核对。
+- 输出 `<输出目录>/panel2-v4.2.1.tar` 和 `.sha256`；包内为一个目录 `v4.2.1/`：监控机侧程序、`MANIFEST.txt`、`SHA256SUMS`，以及集群侧材料 `cluster/`（集群侧脚本、诊断补丁、Mooncake 替换库、节点文件、采集进程和 `cluster/SHA256SUMS`）。
+- 监控机的运行镜像为 `clickhouse/clickhouse-server:26.8.36.3` 和 `python:3.12.16-slim`，离线导入。
+- 本仓库中的源码与现场使用的 v4.2.1 发布包只在注释和两个程序的命令行说明文字上不同，程序逻辑相同；由本仓库生成的发布包 sha256 与现场发布包不同。
+
+## 3. v4.2.1 相对 v4.2 的改动
+
+- 看板：删除顶部「采集状态」行和最下面的「请求文档」；D 侧两个组标题下各加一行合计「第一步合计」「第二步起 · 每步合计」；「命中率」保留 2 位小数；行标题「最慢请求 · 排序依据：…」改为「最慢请求」。
+- P 侧 start_load_kv 拆为 submit 和 wait_for_transfer 两段分别取值（段定义 `segments.json` 和采集进程），二者之和为 start_load_kv。
+- 集群侧脚本新增 `update-segments`：只更新段定义和采集进程，不停机。
+- 功能测试和检查脚本直接连接，不经宿主机的 HTTP 代理。
+- 没有改表的固定列；接口二主版本不变。
+
+## 4. 部署与更新
+
+| 场景 | 操作单 |
+|---|---|
+| test-glm53 全新部署 | `v4.2/site/test-glm53_面板二部署操作单.zh-CN.md` |
+| test-glm53 由 v4.2 更新到 v4.2.1 | `v4.2/site/test-glm53_面板二v4.2到v4.2.1增量更新操作单.zh-CN.md` |
+| 部署或更新后的功能测试 | `v4.2/functest/test-glm53_面板二功能测试说明.zh-CN.md` |
+
+操作单中的「材料」指由第 2 节生成的发布包和本仓库中的 `panel2_check.py`、`functest/`。
+
+## 5. 附：v4.0-extra 的说明（已被 v4.2 取代）
 
 本目录是面板二装在监控机上的部分：入库进程、ClickHouse 的建表与账号、看板生成、告警规则和各项命令。集群侧的过滤器、采集进程和 proxy 补丁不在本仓库。入库进程只经接口一（`../interface/`）读取数据。
 
-## 1. 组成与数据路径
+### 5.1 组成与数据路径
 
 诊断记录的传输路径：
 
@@ -22,7 +86,7 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 | 入库进程 `pd_ingest.py` | 监控机，每个集群一个 | `ingest/` | 经接口一按序号读取文档，写进 ClickHouse；状态端口供 Prometheus 抓取 |
 | ClickHouse | 监控机，每个集群一个容器 | `clickhouse/` | 库 `vllm_pd`，表结构即接口二（`pd_diag_db/v1`） |
 | 看板生成器 `generate.py` | 监控机 | `scripts/` | 按库中的段定义 `segment_def` 生成看板，导入现有 Grafana |
-| 告警规则 | 本集群的 Prometheus | `prometheus/` | 入库进程状态端口的 4 条规则（第 5 节） |
+| 告警规则 | 本集群的 Prometheus | `prometheus/` | 入库进程状态端口的 4 条规则（第 5.5 节） |
 
 两个接口，入库进程与看板只按规范工作：
 
@@ -33,11 +97,11 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 
 段的增减只经接口一的段定义接口（`GET /pd_diag/v1/contract`）到达：入库进程把段定义写进 `segment_def`，看板生成器按 `segment_def` 生成看板。看板不自行加段，也不由其他数据推断段。
 
-## 2. 目录
+### 5.2 目录
 
 | 目录或文件 | 内容 |
 |---|---|
-| `bin/` | 各项操作的命令（第 4 节），在集群目录中执行 |
+| `bin/` | 各项操作的命令（第 5.4 节），在集群目录中执行 |
 | `ingest/pd_ingest.py` | 入库进程 |
 | `clickhouse/` | 建表语句 `schema.sql`、账号 `users.sql`、ClickHouse 的配置片段 `config.d/` |
 | `grafana/` | 看板的样式与会话面板定义 |
@@ -49,11 +113,11 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 
 本目录不含集群侧的文件：节点文件（过滤器、日志配置）、`segments.json` 与各模型组的段定义、真实日志样本、日志格式检查工具 `tools/check_pd_diag_format.py`。诊断工具中用到它们的检查项（`bin/diag.sh log` 的格式校验和与已知样本的比较）报「不适用」。
 
-## 3. 配置文件
+### 5.3 配置文件
 
 每个集群在监控机上有一个集群目录（`<总目录>/vllm-pd-grafana-panel2/<部署名>/`），其中三份文件由 `bin/panel2_cluster.sh add` 一次写出，容器名、端口和 UID 都写成具体值，运行时不再由部署名推导。
 
-### 3.1 `ingest.json`（入库进程）
+#### 5.3.1 `ingest.json`（入库进程）
 
 | 字段 | 缺省 | 含义 |
 |---|---|---|
@@ -62,7 +126,7 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 | `poll_seconds` | 5 | 单次读取未达到上限时的等待时长（秒） |
 | `max_bytes` | 4194304 | 单次读取的字节数上限 |
 
-### 3.2 `clickhouse.env`（ClickHouse 侧）
+#### 5.3.2 `clickhouse.env`（ClickHouse 侧）
 
 | 项 | 含义 |
 |---|---|
@@ -77,7 +141,7 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 | `INGEST_JOB`、`RULES_FILE`、`RULES_GROUP` | 抓取任务名、告警规则文件（Prometheus 容器内的路径）、规则组名 |
 | `ALERT_STALE_SECONDS` | 「最近文档超过阈值」的阈值，缺省 120 秒 |
 
-### 3.3 `grafana.env`（面板端）
+#### 5.3.3 `grafana.env`（面板端）
 
 | 项 | 含义 |
 |---|---|
@@ -90,7 +154,7 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 | `STALE_RED_SECONDS` | 状态面板「最近文档距今秒数」显示为红色的阈值，缺省 60 秒 |
 | `BOARD_HAS_VALUE` | 为 1 时分布表显示「有值 / 请求」列 |
 
-## 4. 命令
+### 5.4 命令
 
 在集群目录中执行。
 
@@ -114,7 +178,7 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 
 采集进程一侧的检查用 `../interface/fetcher_check.py --url http://<proxy 机器>:9300`（只读，只调用状态接口）。
 
-## 5. 告警规则
+### 5.5 告警规则
 
 由入库进程的状态端口提供，`bin/prometheus_job.sh` 加入本集群的 Prometheus：规则文件经 `docker cp` 写到 Prometheus 容器内 `RULES_FILE` 的路径（容器的数据目录 `/prometheus`），再在 `prometheus.yml` 中加 `rule_files` 和抓取任务的标记段并重新加载。
 
@@ -125,7 +189,7 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 | 无法连接采集进程 | 入库进程连续连接失败 | 网络中断或采集进程停止 |
 | 写出队列丢弃文档 | `fetcher` 状态文档的 `log_dropped` 增加 | 入库进程停止的时间超过写出队列可容纳的时长 |
 
-## 6. 文档的写出与计数
+### 5.6 文档的写出与计数
 
 - 一个请求一份请求文档，`closed` 表示写出的原因：`complete`（各方记录齐全）、`no_proxy`（没有 proxy 记录，端到端时延从实例起算）、`incomplete`（记录不全且空闲超时）、`evicted`（尚未写出的请求超过上限）。
 - 被 P 的前端拒绝的请求没有带请求号的记录，不产生文档，计入采集进程的 `no_api_dropped`。
@@ -135,7 +199,7 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 - 状态文档每分钟一份，`scope` 为 `instance`（每个实例）、`proxy`（每个 proxy worker）或 `fetcher`；计数从进程启动起累计。
 - 应为 0 的计数：实例缓冲区未读出即被覆盖的 `ring_overwritten_lines`、proxy 的 `buffer_overwritten`、`late_dropped`、`log_dropped`，以及入库进程的序号跳号 `ingest_gap`。
 
-## 7. 由上一版迁移
+### 5.7 由上一版迁移
 
 由上一版（拉取程序与 Vector）迁移、回退的现场步骤由 role1 执行，不在本仓库；迁移只用打过标记 `panel2-v4-online-<VERSION>` 的版本。监控机上的三条迁移命令：
 
@@ -147,14 +211,14 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 
 执行 `drop-old-tables` 之前回退时旧表仍在，历史数据可查询。
 
-## 8. 接口的核对
+### 5.8 接口的核对
 
 - 入库进程启动时调用接口一的状态接口，接口主版本不支持或集群名与库中已有数据不同时不读取文档，原因写在 `/status` 的 `blocked` 和日志中。
 - 遇到不认识的文档 `schema` 时，之前的文档照常写入，游标停在这份文档，原因同上。
 - 看板生成器先读版本表 `db_interface`，与 `grafana.env` 的 `DB_INTERFACE` 不符时不生成看板、不改动已有看板。
 - 接口一的变更规则见 `../interface/pd_diag_v1/接口一_采集接口规范.zh-CN.md` 第 5 节。
 
-## 9. 已知问题与限制
+### 5.9 已知问题与限制
 
 - **监控机重启后入库进程不会自动启动。** `bin/ingest.sh start` 用 `nohup` 起一个循环，入库进程退出后 5 秒由循环重启；但监控机重启或这个循环本身被结束后，没有任何机制再启动它，需要在集群目录执行 `bin/ingest.sh start`。期间文档留在写出队列中，启动后从库中的最大序号接着读取。
 - **集群没有流量时，状态面板「最近文档距今秒数」变红。** 这个数字取请求文档表 `request_doc` 中最新一份文档的时间，超过 `STALE_RED_SECONDS`（缺省 60 秒）显示为红色。没有流量时没有新的请求文档，数字持续增长并变红，并不表示采集或入库中断。数据链路是否在工作，以状态文档表 `status_doc` 中 `scope = 'fetcher'` 的最新时间为准（采集进程每分钟写一份）。告警「最近文档超过阈值」同时计入状态文档，不受影响。
@@ -164,7 +228,7 @@ proxy 的诊断记录 → proxy 缓冲区 ────────┘     （pro
 - 一台机器只登记给一个集群，这一点不由任何机制保证，由集群清单的填写者保证。
 - 采集进程只在 proxy 容器中手动启动，没有自动重启；停止时由告警「无法连接采集进程」和「最近文档超过阈值」发现。
 
-## 10. ClickHouse 放在另一台机器上
+### 5.10 ClickHouse 放在另一台机器上
 
 ClickHouse 缺省与 Grafana 在同一台监控机上。监控机的 CPU 或内存不满足预检时，可放在另一台机器上：
 
