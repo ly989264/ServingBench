@@ -186,17 +186,18 @@ def instance_names(conf):
 
 
 def read_lines(url, after, max_bytes, timeout=10):
-    """GET <url>/pd_diag/v1/lines; (status, headers, body). One retry after 1 s when the instance is busy (429)."""
+    """GET <url>/pd_diag/v1/lines; (status, headers with lower-case names, body). One retry after 1 s when the instance
+    is busy (429). vLLM's API server sends the header names in lower case (x-pd-run)."""
     q = urllib.parse.urlencode({"after": after, "max_bytes": max_bytes})
     for k in range(2):
         try:
             with urllib.request.urlopen("%s/pd_diag/v1/lines?%s" % (url, q), timeout=timeout) as r:
-                return r.status, dict(r.headers), r.read()
+                return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
         except urllib.error.HTTPError as e:
             if e.code == 429 and k == 0:
                 time.sleep(1)
                 continue
-            return e.code, dict(e.headers or {}), b""
+            return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, b""
         except (urllib.error.URLError, OSError) as e:
             return 0, {}, str(e).encode("utf-8")
     return 0, {}, b""
@@ -205,9 +206,11 @@ def read_lines(url, after, max_bytes, timeout=10):
 def recent_records(url, since):
     """The instance's record lines newer than `since`, read from the newest end. (status, run, [records], why)."""
     code, h, b = read_lines(url, 0, 1)
-    if code != 200 or not h.get("X-PD-Run"):
+    if code == 200 and not h.get("x-pd-run"):
+        return 0, None, [], "应答中没有 x-pd-run 响应头"
+    if code != 200:
         return code, None, [], (b.decode("utf-8", "replace")[:100] if code == 0 else "返回 %s" % code)
-    head, first = int(h.get("X-PD-Head-Seq") or 0), int(h.get("X-PD-First-Seq") or 1)
+    head, first = int(h.get("x-pd-head-seq") or 0), int(h.get("x-pd-first-seq") or 1)
     recs, back = [], 2000
     while True:
         after = max(first - 1, head - back)
@@ -215,10 +218,10 @@ def recent_records(url, since):
         for _ in range(64):
             code, h2, body = read_lines(url, cur, 4 << 20)
             if code != 200:
-                return code, h.get("X-PD-Run"), [], "读取失败，返回 %s" % code
+                return code, h.get("x-pd-run"), [], "读取失败，返回 %s" % code
             chunk = body.decode("utf-8", "replace").splitlines()
             lines += chunk
-            last_seq = int(h2.get("X-PD-Last-Seq") or cur)
+            last_seq = int(h2.get("x-pd-last-seq") or cur)
             if not chunk or last_seq >= head or last_seq == cur:
                 break
             cur = last_seq
@@ -237,7 +240,7 @@ def recent_records(url, since):
             except ValueError:
                 continue
         if after <= first - 1 or (oldest is not None and oldest < since) or back >= 256000:
-            return 200, h.get("X-PD-Run"), recs, ""
+            return 200, h.get("x-pd-run"), recs, ""
         back *= 4
 
 
