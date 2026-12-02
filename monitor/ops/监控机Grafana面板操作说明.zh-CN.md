@@ -4,7 +4,7 @@
 
 **适用范围。** 本说明用于面板整理完成后的内网监控机：全部面板在宿主机的 `/data/grafana/panels/` 下，按项目组织，共用一个由 compose 管理的 Grafana（容器 `vllm-pd-grafana`）。目录、项目和端口段的现状见仓库中的 `site/内网现状.md`。
 
-**操作一览。** 所有操作都只在监控机上进行（面板二增加集群另需在集群各机器上安装，见第 6 节），都不重启 Grafana。
+**操作一览。** 所有操作都只在监控机上进行（面板二增加集群另需在集群各机器上安装，见第 6 节），都不重启 Grafana。第 7 节和第 15–18 节按面板二 v4.2.1 的文件结构写出，随 v4.2.2 核对。
 
 | 节 | 操作 | 机器 | 对服务的影响 |
 |---|---|---|---|
@@ -22,6 +22,13 @@
 | 12 | 文件夹：增加、改名或移动 | 监控机 | 只有涉及的文件夹；其中看板的网址不变 |
 | 13 | 文件夹：删除 | 监控机、Grafana 网页 | 只有该文件夹（必须为空） |
 | 14 | 面板一：glm53-1 的 Prometheus 改为读取项目目录 | 监控机 | glm53-1 的 Prometheus 重建，约 10 秒没有抓取，看板上留一段空白；其他集群不受影响 |
+| 15 | 面板二 ClickHouse：修改内存上限 | 监控机 | 无；约 10 秒后生效，不重启 |
+| 16 | 面板二 ClickHouse：修改保留天数 | 监控机 | 入库进程重启，数秒；两张表在后台重算一次保留期，缩短时超出的数据删除 |
+| 17 | 面板二 ClickHouse：更换口令 | 监控机 | 入库进程重启，数秒；管理员口令另需重建 ClickHouse，约 11 秒不可查询；只读口令在 Grafana 重新读取之前该集群看板查询失败，数秒 |
+| 18 | 面板二 ClickHouse：修改主机端口 | 监控机 | ClickHouse 重建，约 11 秒不可查询，入库进程自动重试 |
+| 19 | Grafana 数据源：增加 | 监控机 | 无 |
+| 20 | Grafana 数据源：修改 | 监控机 | 只有该数据源 |
+| 21 | Grafana 数据源：删除 | 监控机 | 只有该数据源（须没有看板引用） |
 
 **组成。**
 
@@ -29,6 +36,8 @@
 |---|---|
 | `tools/` | 宿主机 `/data/grafana/panels/tools/` 中的共用脚本，面板整理时已放好：`panel1_render.py`（按项目 `.env` 中的版本生成面板一各集群的抓取配置、看板和项目的两个预置文件）、`grafana_reload.py`（让 Grafana 重新读取数据源和看板提供者两类预置文件，不重启 Grafana）、`grafana_folders.py`（按 `grafana/folders.yaml` 建立文件夹、改正名称和上级，不删除文件夹）、`port_check.py`（只读检查端口和各项目端口段的余量） |
 | 检查脚本 `panels_check.py` | 本说明附带的只读检查脚本，第 1 节放到 `tools/` 中。子命令见第 1 节；每项打印一行「通过」或「不通过：原因」，最后一行为 `RESULT: OK` 或 `RESULT: FAIL` |
+| 口令更换脚本 `panel2_password.py` | 本说明附带，第 1 节放到 `tools/` 中，第 17 节使用：更换面板二一个集群的 ClickHouse 口令并同步全部副本，或按备份还原；口令不在命令行和屏幕上出现 |
+| 面板二集群目录 `projects/<面板二项目>/clusters/<集群>/` | `clickhouse.env`（ClickHouse 的地址、端口、三个口令、保留天数，入库进程和建表任务读取）、`grafana.env`（生成看板任务读取）、`clickhouse/`（ClickHouse 的配置目录 `config.d/`、首次启动执行的 `initdb/`、容器环境 `server.env`）、`ingest.json`、`boards/` |
 | 文件夹布局 `grafana/folders.yaml` | 全部 Grafana 文件夹的 UID、名称和上级 |
 | 项目目录 `projects/<项目>/` | `compose.yaml`（本项目的容器）、`.env`（版本、镜像、端口段）、`grafana/dashboards.yaml`（看板提供者：看板目录与文件夹的对应关系）、`grafana/datasources.yaml`（数据源） |
 | 面板一集群目录 `projects/<项目>/clusters/<集群>/` | `cluster.env`（该集群在 Grafana 中的名称和 UID）、`inventory.json`（机器清单）；`prometheus/prometheus.yml` 和 `boards/` 中的两张看板由 `panel1_render.py` 生成，不手改 |
@@ -49,8 +58,15 @@
 | `<目录名>` | 自定义看板目录名，小写字母、数字和 `-` | 例如 `pypto-test` |
 | `<文件夹 UID>`、`<文件夹名称>` | 自定义看板或文件夹调整中的文件夹 | UID 只用字母、数字、`-`、`_`，不超过 40 个字符 |
 | `<看板 UID>`、`<看板文件>` | 自定义看板的 UID（文件中的 `uid`）和文件名 | 例如 `pypto-test-service`、`pypto-service.json` |
+| `<字节数>` | 面板二 ClickHouse 的内存上限，以字节计 | MiB 数乘以 1048576，见第 15 节第 2 步 |
+| `<天数>` | 面板二的保留天数 | 正整数，例如 `14` |
+| `<账号>` | 面板二 ClickHouse 的账号 | `admin`（管理员）、`writer`（写入）、`reader`（只读） |
+| `<备份目录>` | 第 17 节口令更换脚本建立的备份目录 | 该脚本输出中「已备份：」一行的目录 |
+| `<原端口>`、`<新端口>` | 面板二 ClickHouse 的主机端口 | 原端口见集群目录 `clickhouse.env` 的 `CLICKHOUSE_HTTP_PORT`；新端口取第 18 节第 1 步的空闲端口 |
+| `<数据源名称>`、`<数据源 UID>` | 自定义看板使用的 Grafana 数据源 | 名称和 UID 都不与已有的重复；UID 只用字母、数字、`-`、`_`，不超过 40 个字符，不以 `vllm-pd-`、`prometheus-` 和五个项目名开头 |
+| `<地址>`、`<端口>`、`<账号名>`、`<口令>`、`<数据库>` | 第 19 节新数据源的连接参数 | 按数据源提供方给出的值；示例地址只用 10.1.x.x |
 
-**执行位置与命令的写法。** 除第 13 节第 4 步在 Grafana 网页上操作外，所有命令都在监控机的宿主机上以 root 执行，没有在容器内执行的命令。每个代码块是一条命令，按顺序逐条复制执行；写有占位符的命令，先把占位符换成实际值。需要编辑文件的步骤用 `vi` 打开文件，按该步给出的内容修改后保存。检查都由脚本完成，只看最后一行：`RESULT: OK` 即通过；不是时停止，带回以「不通过」开头的各行。其他命令报错时同样停止，带回报错。
+**执行位置与命令的写法。** 除第 13 节第 4 步在 Grafana 网页上操作外，所有命令都在监控机的宿主机上以 root 执行，没有在容器内执行的命令（第 16 节的建表任务由 `docker compose run` 在宿主机上启动）。每个代码块是一条命令，按顺序逐条复制执行；写有占位符的命令，先把占位符换成实际值。需要编辑文件的步骤用 `vi` 打开文件，按该步给出的内容修改后保存。检查都由脚本完成，只看最后一行：`RESULT: OK` 即通过；不是时停止，带回以「不通过」开头的各行。其他命令报错时同样停止，带回报错。
 
 ---
 
@@ -65,23 +81,24 @@
 | 文件 | 机器 | 完整路径 |
 |---|---|---|
 | `panels_check.py` | 监控机（宿主机） | `/data/grafana/panels/tools/panels_check.py` |
+| `panel2_password.py` | 监控机（宿主机） | `/data/grafana/panels/tools/panel2_password.py` |
 
 `tools/` 目录在面板整理时已建立。按现场惯例拷入后，把属主改为 root（拷入方式可能保留原机器上的属主，`panels_probe.py` 会把它列为不通过）：
 
 ```bash
-chown root:root /data/grafana/panels/tools/panels_check.py
+chown root:root /data/grafana/panels/tools/panels_check.py /data/grafana/panels/tools/panel2_password.py
 ```
 
-核对校验值，应与仓库中 `SHA256SUMS` 的 `panels_check.py` 一行相同：
+核对校验值，应与仓库中 `SHA256SUMS` 的两行相同：
 
 ```bash
-sha256sum /data/grafana/panels/tools/panels_check.py
+sha256sum /data/grafana/panels/tools/panels_check.py /data/grafana/panels/tools/panel2_password.py
 ```
 
-**回退。** 删除该文件：
+**回退。** 删除这两个文件：
 
 ```bash
-rm /data/grafana/panels/tools/panels_check.py
+rm /data/grafana/panels/tools/panels_check.py /data/grafana/panels/tools/panel2_password.py
 ```
 
 ### 第 2 步：试运行（宿主机）
@@ -104,8 +121,15 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py folders
 | `folder-empty <文件夹 UID>` | 删除文件夹之前：其中没有看板和下级文件夹，没有被引用 |
 | `panel1-new <项目> <集群>` | 面板一加集群：启动前核对 `cluster.env`、`inventory.json`、`compose.yaml` 和端口 |
 | `panel1 <项目> [<集群>]` | 面板一：生成文件与发布目录一致；看板、数据源和 Prometheus 正常 |
+| `panel1-mount <项目> <集群>` | glm53-1 改挂载前后：运行中的 Prometheus 读哪个目录；面板二标记段一致；告警规则已加载 |
 | `panel1-removed <项目> <集群>` | 面板一删集群之后：容器、看板、数据源和提供者都已删除 |
 | `panel2-removed <面板二项目> <集群>` | 面板二删集群之后：容器、看板、数据源和提供者都已删除 |
+| `panel2-datadir <面板二项目> <集群>` | 删除面板二数据目录之前：目录已改名保留，没有容器挂载它；列出文件数和大小 |
+| `panel2-ch <面板二项目> <集群>` | 面板二 ClickHouse：容器与主机端口、内存上限、保留天数、口令副本与登录、入库进程、Grafana 数据源 |
+| `panel2-passwords <面板二项目> <集群>` | 面板二：五个文件中的口令副本一致（只比较摘要），运行中的容器与文件一致，三个账号能登录 |
+| `datasource <项目> <数据源 UID>` | Grafana 数据源：文件中的定义唯一，Grafana 中为预置且与文件一致，连接测试通过 |
+| `datasource-unused <数据源 UID>` | 删除数据源之前：Grafana 中没有看板引用它 |
+| `datasource-removed <项目> <数据源 UID>` | 删除数据源之后：文件中已删除，Grafana 中已没有 |
 | `boards <看板目录>` | 自定义看板：文件合法、UID 不重复，Grafana 中为预置看板且在提供者的文件夹中 |
 | `board-removed <看板 UID>` | 自定义看板删除之后：Grafana 和各看板目录中都没有这个 UID |
 
@@ -719,7 +743,7 @@ docker volume rm <数据卷名>
 
 ## 第 7 节　面板二：删除集群
 
-删除面板二项目中一个集群的 ClickHouse、建表任务、入库进程、看板和数据源。ClickHouse 的数据目录 `/data/<面板二项目>-clickhouse-<集群>/` 保留，第 10 步确认不再需要后才删除。集群各机器上的诊断补丁和采集进程不在本节范围。
+删除面板二项目中一个集群的 ClickHouse、建表任务、入库进程、看板和数据源。ClickHouse 的数据目录 `/data/<面板二项目>-clickhouse-<集群>/` 在第 10 步改名保留，第 11 步确认不再需要后才删除。集群各机器上的诊断补丁和采集进程不在本节范围。
 
 项目中有多个集群时，各步只删本集群的容器、看板提供者、数据源、集群目录和数据目录，其他集群的条目和容器不动。本节按面板二 v4.2.1 的文件结构写出，部署工具对多集群项目的处理随 v4.2.2 核对。
 
@@ -860,15 +884,35 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-removed <面�
 
 **回退。** 只读，无需回退。
 
-### 第 10 步：删除数据目录（宿主机，可选）
+### 第 10 步：数据目录改名保留（宿主机）
 
-确认不再需要该集群的请求数据后删除。删除后无法恢复：
+**做什么。** 数据目录改名，数据仍在原磁盘上，不另占空间；同名集群以后重新装入时不会读到旧数据。
 
 ```bash
-rm -rf /data/<面板二项目>-clickhouse-<集群>
+mv /data/<面板二项目>-clickhouse-<集群> /data/<面板二项目>-clickhouse-<集群>.removed
 ```
 
-**回退。** 删除后无法回退。
+**回退。** 改回原名（整节回退时在第 3 步的回退之前执行）：
+
+```bash
+mv /data/<面板二项目>-clickhouse-<集群>.removed /data/<面板二项目>-clickhouse-<集群>
+```
+
+### 第 11 步：确认后删除数据目录（宿主机，可选）
+
+确认不再需要该集群的请求数据后执行。先核对：
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-datadir <面板二项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`；「通过」一行写出该目录的文件数和大小，并确认没有容器挂载它。然后删除，删除后无法恢复：
+
+```bash
+rm -rf /data/<面板二项目>-clickhouse-<集群>.removed
+```
+
+**回退。** 删除后无法回退；删除之前随时可按第 10 步的回退恢复。
 
 ---
 
@@ -977,7 +1021,7 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py folders
 
 **回退。** 只读，无需回退。
 
-看板用到的数据源加在 `projects/other-panel1/grafana/datasources.yaml` 中，步骤见本目录中的 [`pypto-test看板修改说明.zh-CN.md`](pypto-test看板修改说明.zh-CN.md) 第 6 节。
+看板用到的数据源加在 `projects/other-panel1/grafana/datasources.yaml` 中，步骤见第 19 节。
 
 ---
 
@@ -1371,6 +1415,531 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1-mount vllm-pa
 
 ```bash
 python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1 vllm-panel1 glm53-1
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 15 节　面板二 ClickHouse：修改内存上限
+
+ClickHouse 的内存上限写在集群目录的 `clickhouse/config.d/vllm_pd_memory.xml` 中；文件中没有设定时，ClickHouse 按机器内存的比例取值。ClickHouse 约 10 秒内自动重新读取这个文件，不重启，入库和看板查询不中断。`clickhouse.env` 中的 `CLICKHOUSE_MAX_SERVER_MEMORY_MB` 在 v4.2.1 的部署中不被读取，不改（随 v4.2.2 核对）。
+
+### 第 1 步：建备份目录，备份配置文件（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 内存上限 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse/config.d/vllm_pd_memory.xml` | 修改 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel2-memory-<集群>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse/config.d/vllm_pd_memory.xml /data/grafana/panels/backup/panel2-memory-<集群>/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：修改内存上限（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse/config.d/vllm_pd_memory.xml
+```
+
+文件改为以下三行：
+
+```xml
+<clickhouse>
+    <max_server_memory_usage><字节数></max_server_memory_usage>
+</clickhouse>
+```
+
+`<字节数>` 为 MiB 数乘以 1048576：
+
+| 上限 | `<字节数>` |
+|---|---|
+| 8 GiB | `8589934592` |
+| 16 GiB | `17179869184` |
+| 32 GiB | `34359738368` |
+| 64 GiB | `68719476736` |
+
+取消上限时，删去中间一行，只留 `<clickhouse>` 和 `</clickhouse>` 两行。
+
+**回退。** 恢复文件，ClickHouse 约 10 秒后读取原值：
+
+```bash
+cp -p /data/grafana/panels/backup/panel2-memory-<集群>/vllm_pd_memory.xml /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse/config.d/vllm_pd_memory.xml
+```
+
+### 第 3 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`；「内存上限」一行写出生效的上限。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 16 节　面板二 ClickHouse：修改保留天数
+
+请求文档表 `vllm_pd.request_doc` 和状态表 `vllm_pd.status_doc` 中超过保留天数的数据由 ClickHouse 自动删除。天数写在集群目录 `clickhouse.env` 的 `SUMMARY_TTL_DAYS` 中（缺省 30）。建表任务按新天数修改两张表的保留期，ClickHouse 在后台对整张表重算一次，数据量大时占用一段时间的磁盘读写。缩短天数时，超出新天数的数据随之删除，无法恢复。
+
+### 第 1 步：建备份目录，备份设置文件（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| ClickHouse 设置 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env` | 修改 `SUMMARY_TTL_DAYS` |
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel2-ttl-<集群>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env /data/grafana/panels/backup/panel2-ttl-<集群>/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：修改保留天数（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env
+```
+
+`SUMMARY_TTL_DAYS=` 一行改为 `SUMMARY_TTL_DAYS=<天数>`，其他行不动。文件的属主和权限保持 `root:root`、600。
+
+**回退。** 恢复文件后，再执行第 3、4 步：
+
+```bash
+cp -p /data/grafana/panels/backup/panel2-ttl-<集群>/clickhouse.env /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env
+```
+
+### 第 3 步：执行建表任务（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml run --rm init-<集群>
+```
+
+输出「已改 vllm_pd.request_doc 的保留天数为 <天数>」「已改 vllm_pd.status_doc 的保留天数为 <天数>」两行，最后一行为 `RESULT: OK`。任务执行完即删除，不留容器。
+
+**回退。** 同第 2 步的回退。
+
+### 第 4 步：重启入库进程（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml restart ingest-<集群>
+```
+
+输出该容器的 `Restarting`、`Started`。
+
+**回退。** 同第 2 步的回退。
+
+### 第 5 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`；「保留天数」一行写出新天数。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 17 节　面板二 ClickHouse：更换口令
+
+ClickHouse 有三个账号：管理员 `default`（`<账号>` 为 `admin`，建表任务使用）、写入 `vllm_writer`（`writer`，入库进程使用）、只读 `vllm_reader`（`reader`，Grafana 数据源和生成看板任务使用）。每个口令在以下五个文件中有副本，口令更换脚本先把五个文件复制到备份目录，再一次替换该账号的全部副本，并在 ClickHouse 上生效；文件保持原属主和权限。
+
+| 文件 | 机器 | 完整路径 | 含有的口令 |
+|---|---|---|---|
+| ClickHouse 设置 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env` | 三个 |
+| 看板生成设置 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/grafana.env` | 只读 |
+| ClickHouse 容器环境 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse/server.env` | 管理员 |
+| 账号初始化脚本（数据目录为空时首次启动执行） | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse/initdb/02-users.sql` | 写入、只读 |
+| 数据源 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/grafana/datasources.yaml` | 只读（该集群的一项） |
+
+更换管理员口令要重建 ClickHouse 容器；更换写入或只读口令不重建。
+
+### 第 1 步：核对口令副本（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-passwords <面板二项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`。不通过时不要继续，带回输出。
+
+**回退。** 只读，无需回退。
+
+### 第 2 步：更换口令（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panel2_password.py change <面板二项目> <集群> <账号> /data/grafana/panels/backup/panel2-password-<集群>-<账号>-$(date +%Y%m%d-%H%M%S)
+```
+
+输出「已备份：<备份目录>」、在 ClickHouse 上更换的账号（`admin` 时没有这一行）、「已写入：」各行和「后续：」各行（即本节第 3–5 步中适用于该账号的命令），最后一行应为 `RESULT: OK`。记下 `<备份目录>`，回退时用。
+
+**回退。** 按备份还原（写入和只读口令在 ClickHouse 上同时改回），再执行第 3–5 步中适用于该账号的各步：
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panel2_password.py restore <面板二项目> <集群> <备份目录>
+```
+
+### 第 3 步：重建 ClickHouse 容器（宿主机，只用于 `admin`）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml up -d clickhouse-<集群>
+```
+
+输出该容器的 `Recreate`、`Recreated`、`Starting`、`Started`。约 11 秒后 ClickHouse 重新可查询（实验室实测 11.0 秒），其他容器不变。
+
+**回退。** 同第 2 步的回退。
+
+### 第 4 步：重启入库进程（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml restart ingest-<集群>
+```
+
+输出该容器的 `Restarting`、`Started`。
+
+**回退。** 同第 2 步的回退。
+
+### 第 5 步：Grafana 重新读取预置文件（宿主机，只用于 `reader`）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 同第 2 步的回退。
+
+### 第 6 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 18 节　面板二 ClickHouse：修改主机端口
+
+ClickHouse 在容器内监听 8123，发布到主机上的端口只供监控机上的查询和检查使用；入库进程、建表任务和 Grafana 经 docker 网络访问容器的 8123，不受端口改动影响。改端口要重建 ClickHouse 容器，约 11 秒不可查询，入库进程自动重试。
+
+### 第 1 步：选定新端口（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/port_check.py
+```
+
+最后一行应为 `RESULT: OK`。新端口取该面板二项目一行的「第一个空闲基址」。
+
+**回退。** 只读，无需回退。
+
+### 第 2 步：建备份目录，备份三个文件（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 项目的容器定义 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/compose.yaml` | 改该集群 ClickHouse 的端口 |
+| ClickHouse 设置 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env` | 改 `CLICKHOUSE_HTTP_PORT` |
+| 看板生成设置 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/grafana.env` | 改 `CLICKHOUSE_HTTP_PORT` |
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel2-port-<集群>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/<面板二项目>/compose.yaml /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/grafana.env /data/grafana/panels/backup/panel2-port-<集群>/
+```
+
+**回退。** 无需回退。
+
+### 第 3 步：修改 `compose.yaml`（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<面板二项目>/compose.yaml
+```
+
+在服务 `clickhouse-<集群>` 中，把 `ports: ["<原端口>:8123"]` 改为 `ports: ["<新端口>:8123"]`，行尾的说明一并改正。其他服务不动。
+
+**回退。** 恢复三个文件后，再执行第 6、7 步：
+
+```bash
+cp -p /data/grafana/panels/backup/panel2-port-<集群>/compose.yaml /data/grafana/panels/projects/<面板二项目>/compose.yaml
+```
+
+```bash
+cp -p /data/grafana/panels/backup/panel2-port-<集群>/clickhouse.env /data/grafana/panels/backup/panel2-port-<集群>/grafana.env /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/
+```
+
+### 第 4 步：修改 `clickhouse.env`（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env
+```
+
+`CLICKHOUSE_HTTP_PORT=<原端口>` 改为 `CLICKHOUSE_HTTP_PORT=<新端口>`，其他行不动。
+
+**回退。** 同第 3 步的回退。
+
+### 第 5 步：修改 `grafana.env`（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/grafana.env
+```
+
+`CLICKHOUSE_HTTP_PORT=<原端口>` 改为 `CLICKHOUSE_HTTP_PORT=<新端口>`，其他行不动。
+
+**回退。** 同第 3 步的回退。
+
+### 第 6 步：重建 ClickHouse 容器（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml up -d clickhouse-<集群>
+```
+
+输出该容器的 `Recreate`、`Recreated`、`Starting`、`Started`。其他容器不变。
+
+**回退。** 同第 3 步的回退。
+
+### 第 7 步：重启入库进程（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml restart ingest-<集群>
+```
+
+输出该容器的 `Restarting`、`Started`。
+
+**回退。** 同第 3 步的回退。
+
+### 第 8 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`；「ClickHouse 容器与主机端口」一行写出新端口。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 19 节　Grafana 数据源：增加
+
+第 19–21 节用于自定义看板的数据源，写在 `projects/other-panel1/grafana/datasources.yaml` 中（属主 `root:root`，权限 640，可以含口令）。面板一项目的数据源由 `panel1_render.py` 生成，面板二各集群的数据源随第 6、7、17 节变化，都不按这三节手改。数据源增加后，看板文件中以 `"datasource": {"type": "<类型>", "uid": "<数据源 UID>"}` 引用它。
+
+### 第 1 步：建备份目录，备份数据源文件（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 数据源 | 监控机（宿主机） | `/data/grafana/panels/projects/other-panel1/grafana/datasources.yaml` | 加一项 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/datasource-add-<数据源 UID>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml /data/grafana/panels/backup/datasource-add-<数据源 UID>/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：加数据源（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml
+```
+
+在 `datasources:` 下最后一项之后加一项（文件中是 `datasources: []` 时，先把这一行改为 `datasources:`）。Prometheus 数据源：
+
+```yaml
+  - name: <数据源名称>
+    uid: <数据源 UID>
+    type: prometheus
+    access: proxy
+    url: http://<地址>:<端口>
+    isDefault: false
+    editable: false
+```
+
+ClickHouse 数据源：
+
+```yaml
+  - name: <数据源名称>
+    uid: <数据源 UID>
+    type: grafana-clickhouse-datasource
+    access: proxy
+    editable: false
+    jsonData: {host: <地址>, port: <端口>, protocol: http, username: <账号名>, defaultDatabase: <数据库>}
+    secureJsonData: {password: "<口令>"}
+```
+
+缩进用空格，与已有各项对齐。文件的属主和权限保持 `root:root`、640。
+
+**回退。** 已执行第 3 步时，按第 21 节第 2–5 步删除这个数据源；未执行第 3 步时，恢复文件：
+
+```bash
+cp -p /data/grafana/panels/backup/datasource-add-<数据源 UID>/datasources.yaml /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml
+```
+
+### 第 3 步：Grafana 重新读取预置文件（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 同第 2 步的回退。
+
+### 第 4 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py datasource other-panel1 <数据源 UID>
+```
+
+最后一行应为 `RESULT: OK`。连接测试不通过时，核对地址、端口和口令，回到第 2 步改正后重新执行第 3 步。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 20 节　Grafana 数据源：修改
+
+修改地址、端口、账号、口令等。`name` 和 `uid` 不改：Grafana 按名称对应预置的数据源，看板按 UID 引用；需要新名称或新 UID 时，按第 19 节增加新的数据源，看板改为引用它，再按第 21 节删除旧的。
+
+### 第 1 步：建备份目录，备份数据源文件（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 数据源 | 监控机（宿主机） | `/data/grafana/panels/projects/other-panel1/grafana/datasources.yaml` | 修改一项 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/datasource-<数据源 UID>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml /data/grafana/panels/backup/datasource-<数据源 UID>/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：修改数据源（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml
+```
+
+在 `uid: <数据源 UID>` 所在的一项中修改需要改的字段，`name` 和 `uid` 两行不动。文件的属主和权限保持 `root:root`、640。
+
+**回退。** 恢复文件后，再执行第 3 步：
+
+```bash
+cp -p /data/grafana/panels/backup/datasource-<数据源 UID>/datasources.yaml /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml
+```
+
+### 第 3 步：Grafana 重新读取预置文件（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 同第 2 步的回退。
+
+### 第 4 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py datasource other-panel1 <数据源 UID>
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 21 节　Grafana 数据源：删除
+
+只从文件中删去数据源，Grafana 不会删除它；要把名称写进 `deleteDatasources`。引用它的看板删除后无法显示，先确认没有看板引用。
+
+### 第 1 步：核对没有看板引用（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py datasource-unused <数据源 UID>
+```
+
+最后一行应为 `RESULT: OK`。不通过时，输出列出引用它的看板：先按第 9 节改看板或按第 10 节删除看板，再执行本节。
+
+**回退。** 只读，无需回退。
+
+### 第 2 步：建备份目录，备份数据源文件（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 数据源 | 监控机（宿主机） | `/data/grafana/panels/projects/other-panel1/grafana/datasources.yaml` | 删一项，写入 `deleteDatasources` |
+
+```bash
+mkdir -p /data/grafana/panels/backup/datasource-remove-<数据源 UID>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml /data/grafana/panels/backup/datasource-remove-<数据源 UID>/
+```
+
+**回退。** 无需回退。
+
+### 第 3 步：数据源改为删除（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml
+```
+
+删除 `datasources:` 下 `uid: <数据源 UID>` 所在的一项（从 `- name:` 一行到下一项之前）；删除后没有其他项时，`datasources:` 一行改为 `datasources: []`。然后写入 `deleteDatasources`：文件中是 `deleteDatasources: []` 一行时，把它改为以下三行；`deleteDatasources:` 下已有条目时，在已有条目之后追加后两行；文件中没有 `deleteDatasources` 时，在文件末尾加以下三行：
+
+```yaml
+deleteDatasources:
+  - name: <数据源名称>
+    orgId: 1
+```
+
+文件的属主和权限保持 `root:root`、640。
+
+**回退。** 恢复文件后，再执行第 4 步（数据源以原 UID 重新建立）：
+
+```bash
+cp -p /data/grafana/panels/backup/datasource-remove-<数据源 UID>/datasources.yaml /data/grafana/panels/projects/other-panel1/grafana/datasources.yaml
+```
+
+### 第 4 步：Grafana 重新读取预置文件（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 同第 3 步的回退。回退后核对：
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py datasource other-panel1 <数据源 UID>
+```
+
+### 第 5 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py datasource-removed other-panel1 <数据源 UID>
 ```
 
 最后一行应为 `RESULT: OK`。

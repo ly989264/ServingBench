@@ -15,12 +15,14 @@
 | 面板一：删除集群 | 同上，第 5 节 |
 | 面板一：glm53-1 的 Prometheus 改为读取项目目录 | 同上，第 14 节 |
 | 面板二：增加集群 | test-glm53 见 [`panel2-v4/`](panel2-v4/)；线上集群按线上上线操作单；其他集群目前没有通用材料（操作说明第 6 节） |
-| 面板二：删除集群 | 操作说明第 7 节（随面板二 v4.2.2 核对） |
+| 面板二：删除集群（含 ClickHouse 和数据目录） | 操作说明第 7 节（随面板二 v4.2.2 核对） |
 | 自定义看板：新建看板目录、增加或修改看板、删除看板、删除看板目录 | 操作说明第 8–11 节 |
 | pypto-test 看板：网页上编辑后导出、增加看板、接入数据源 | [`monitor/ops/pypto-test看板修改说明.zh-CN.md`](monitor/ops/pypto-test看板修改说明.zh-CN.md) |
 | Grafana 文件夹：增加、改名、移动 | 操作说明第 12 节 |
 | Grafana 文件夹：删除 | 操作说明第 13 节 |
-| ClickHouse、Grafana 数据源的增加、修改和删除 | 待补充 |
+| 面板二 ClickHouse：增加 | 随面板二集群增加，见上面「面板二：增加集群」 |
+| 面板二 ClickHouse：修改内存上限、保留天数、口令、主机端口 | 操作说明第 15–18 节（随面板二 v4.2.2 核对） |
+| Grafana 数据源：增加、修改、删除 | 操作说明第 19–21 节 |
 | 核对监控机现状 | [`monitor/probe/`](monitor/probe/) |
 | 工具的用法 | [`monitor/panels/tools/README.md`](monitor/panels/tools/README.md) |
 

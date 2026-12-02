@@ -10,11 +10,17 @@
   panel1-mount <项目> <集群>        面板一改挂载前后：运行中的 Prometheus 读哪个目录；面板二标记段与项目目录中的文件一致；告警规则已加载
   panel1-removed <项目> <集群>      面板一删集群之后：容器、看板、数据源、提供者都已删除
   panel2-removed <项目> <集群>      面板二删集群之后：容器、看板、数据源、提供者都已删除
+  panel2-ch <项目> <集群>           面板二 ClickHouse：容器与主机端口、内存上限、保留天数、口令副本与登录、入库进程、Grafana 数据源
+  panel2-passwords <项目> <集群>    面板二：五个文件中的口令副本一致（只比较摘要），运行中的容器与文件一致，三个账号能登录
+  panel2-datadir <项目> <集群>      删除数据目录之前：目录已改名为 .removed，没有容器挂载它；列出文件数和大小
+  datasource <项目> <数据源 UID>     Grafana 数据源：文件中的定义唯一、Grafana 中为预置且与文件一致、连接测试通过
+  datasource-unused <数据源 UID>    删除数据源之前：Grafana 中没有看板引用它
+  datasource-removed <项目> <UID>   删除数据源之后：文件中已删除，Grafana 中已没有
   boards <看板目录>                 自定义看板：目录中的看板文件合法、UID 不重复，Grafana 中为预置看板且在提供者的文件夹中
   board-removed <看板 UID>          自定义看板删除之后：Grafana 中和各看板目录中都没有这个 UID
 
 逐项打印一行「通过　<项目>：<结果>」或「不通过　<项目>：<原因>」，最后一行 RESULT: OK 或 RESULT: FAIL。
-只读：不写文件，不启动子进程，不重新加载；对 Grafana、Prometheus 和 Docker 只发 GET 请求。
+只读：不写文件，不启动子进程，不重新加载；对 Grafana、Prometheus、ClickHouse 和 Docker 只发 GET 请求。
 需要等待 Grafana 读取看板文件的项（约 10 秒生效）最多重查 30 秒。
 退出码：0 全部通过；1 有不通过的项；2 参数错误。
 """
@@ -53,7 +59,7 @@ def check(item):
     """装饰器：函数返回通过时的结果文字；抛出 Problem 或其他异常即为不通过。"""
     def wrap(fn):
         def run(*a):
-            name = item % a[0] if "%s" in item else item
+            name = item % tuple(a[:item.count("%s")])
             try:
                 ok(name, fn(*a))
             except Problem as e:
@@ -826,6 +832,353 @@ def cmd_panel2_removed(args):
     c_p2_removed(args[0], args[1])
 
 
+# ---------------------------------------------------------------- 面板二 ClickHouse
+
+CH_ACCOUNTS = (("CH_ADMIN_PASSWORD", "default", "管理员"), ("CH_WRITER_PASSWORD", "vllm_writer", "写入"),
+               ("CH_READER_PASSWORD", "vllm_reader", "只读"))
+CH_TABLES = ("request_doc", "status_doc")
+
+
+def datasource_blocks(path):
+    """数据源预置文件中 datasources 下的条目原文：[(名称, 行列表)]。"""
+    out, sec, cur = [], None, None
+    for raw in read(path).splitlines():
+        if re.match(r"^\w+:", raw):
+            sec = raw.split(":", 1)[0]
+            cur = None
+            continue
+        if sec != "datasources":
+            continue
+        m = re.match(r"^\s*-\s+name:\s*(.*)$", raw)
+        if m:
+            cur = [raw]
+            out.append((m.group(1).strip().strip("\"'"), cur))
+        elif cur is not None:
+            cur.append(raw)
+    return out
+
+
+def ds_fields(lines):
+    """条目中第一层的标量字段：{键: 值}。"""
+    out = {}
+    for raw in lines:
+        m = re.match(r"^\s*(?:-\s+)?(\w+):\s*(.+?)\s*$", raw.split(" #", 1)[0])
+        if m and not m.group(2).startswith("{"):
+            out.setdefault(m.group(1), m.group(2).strip("\"'"))
+    return out
+
+
+def digest(s):
+    import hashlib
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+class P2:
+    """面板二一个集群的文件和容器。"""
+
+    def __init__(self, project, cluster):
+        self.project, self.cluster = project, cluster
+        self.pdir = project_dir(project, PANEL2)
+        self.cdir = os.path.join(self.pdir, "clusters", cluster)
+        need(os.path.isdir(self.cdir), "没有集群目录 %s" % self.cdir)
+        self.ch_env_path = os.path.join(self.cdir, "clickhouse.env")
+        self.ch_env = read_env(self.ch_env_path)
+        self.svc = "clickhouse-%s" % cluster
+        self.container = "%s-clickhouse-%s" % (project, cluster)
+        self.ingest = "%s-ingest-%s" % (project, cluster)
+        self.ds = "%s-clickhouse-%s" % (project, cluster)
+        self.ds_file = os.path.join(self.pdir, "grafana", "datasources.yaml")
+
+    def inspect(self, name):
+        c = docker("/containers/%s/json" % urllib.parse.quote(name))
+        need(c is not None, "没有容器 %s" % name)
+        return c
+
+    def host_port(self):
+        b = (self.inspect(self.container)["HostConfig"].get("PortBindings") or {}).get("8123/tcp") or []
+        need(b and b[0].get("HostPort"), "容器 %s 没有把 8123 发布到主机" % self.container)
+        return int(b[0]["HostPort"])
+
+    def query(self, sql, user="default", password=None):
+        """经主机端口以 GET 查询（只读）；password 缺省为运行中容器的管理员口令。"""
+        if password is None:
+            password = self.running_admin()
+        import base64
+        h = {"Authorization": "Basic " + base64.b64encode(("%s:%s" % (user, password)).encode()).decode()}
+        try:
+            code, body = http_get("http://127.0.0.1:%d" % self.host_port(), "/?query=" + urllib.parse.quote(sql), h)
+        except OSError as e:
+            raise Problem("连不上 ClickHouse：%s" % e)
+        if code != 200:
+            raise Problem("ClickHouse 以账号 %s 查询失败：HTTP %d %s" % (user, code, body.strip()[:160]))
+        return body
+
+    def running_admin(self):
+        env = dict(e.split("=", 1) for e in self.inspect(self.container)["Config"].get("Env") or [] if "=" in e)
+        return env.get("CLICKHOUSE_PASSWORD", "")
+
+    def copies(self):
+        """[(位置, 账号键, 口令)]：五个文件中的口令副本。"""
+        out = []
+        for k, _, _ in CH_ACCOUNTS:
+            out.append(("clickhouse.env 的 %s" % k, k, self.ch_env.get(k, "")))
+        g = read_env(os.path.join(self.cdir, "grafana.env"))
+        out.append(("grafana.env 的 CH_READER_PASSWORD", "CH_READER_PASSWORD", g.get("CH_READER_PASSWORD", "")))
+        s = read_env(os.path.join(self.cdir, "clickhouse", "server.env"))
+        out.append(("clickhouse/server.env 的 CLICKHOUSE_PASSWORD", "CH_ADMIN_PASSWORD", s.get("CLICKHOUSE_PASSWORD", "")))
+        sql = read(os.path.join(self.cdir, "clickhouse", "initdb", "02-users.sql"))
+        for user, k in (("vllm_writer", "CH_WRITER_PASSWORD"), ("vllm_reader", "CH_READER_PASSWORD")):
+            m = re.findall(r"ALTER USER %s IDENTIFIED WITH \w+ BY '([^']*)'" % user, sql)
+            out.append(("clickhouse/initdb/02-users.sql 的 %s" % user, k, m[0] if len(m) == 1 else ""))
+        pw = ""
+        for name, lines in datasource_blocks(self.ds_file):
+            if name == self.ds:
+                m = re.search(r"password:\s*\"?([^\"}\s,]*)", "\n".join(lines))
+                pw = m.group(1) if m else ""
+        out.append(("grafana/datasources.yaml 中 %s 的口令" % self.ds, "CH_READER_PASSWORD", pw))
+        return out
+
+
+@check("面板二 %s/%s：ClickHouse 容器与主机端口")
+def c_p2_container(project, cluster):
+    p = P2(project, cluster)
+
+    def up():
+        c = p.inspect(p.container)
+        need(c["State"].get("Running"), "容器 %s 没有运行" % p.container)
+        health = (c["State"].get("Health") or {}).get("Status")
+        need(health == "healthy", "容器 %s 的健康状态为 %s" % (p.container, health))
+        return c
+    c = wait_for(up, 90)
+    need(c["Config"]["Labels"].get("com.docker.compose.project") == project, "容器 %s 不由 compose 项目 %s 管理" % (p.container, project))
+    port = p.host_port()
+    svcs = compose_services(os.path.join(p.pdir, "compose.yaml"))
+    want = [x for x in svcs.get(p.svc, {}).get("ports", []) if x.endswith(":8123")]
+    need(want, "compose.yaml 中服务 %s 没有发布 8123 的端口" % p.svc)
+    need(int(want[0].split(":")[-2]) == port, "compose.yaml 中为 %s，运行中的容器为 %d（执行 docker compose up -d %s）" % (want[0], port, p.svc))
+    for f in ("clickhouse.env", "grafana.env"):
+        v = read_env(os.path.join(p.cdir, f)).get("CLICKHOUSE_HTTP_PORT")
+        need(v == str(port), "%s 的 CLICKHOUSE_HTTP_PORT 为 %s，与容器的主机端口 %d 不同" % (f, v, port))
+    others = [n for n in published(docker("/containers/json")).get(port, set()) if n != p.container]
+    need(not others, "主机端口 %d 同时由 %s 发布" % (port, "、".join(sorted(others))))
+    need(port in listening(), "主机端口 %d 没有在监听" % port)
+    wait_for(lambda: p.query("SELECT 1"))
+    return "容器 %s 运行且健康，由 compose 项目 %s 管理；主机端口 %d 与 compose.yaml、clickhouse.env、grafana.env 一致，可以查询" % (
+        p.container, project, port)
+
+
+@check("面板二 %s/%s：内存上限")
+def c_p2_memory(project, cluster):
+    p = P2(project, cluster)
+    xml = read(os.path.join(p.cdir, "clickhouse", "config.d", "vllm_pd_memory.xml"))
+    m = re.findall(r"<max_server_memory_usage>\s*(\d+)\s*</max_server_memory_usage>", xml)
+    need(len(m) <= 1, "vllm_pd_memory.xml 中有 %d 个 max_server_memory_usage" % len(m))
+    if m:
+        need(int(m[0]) % 1048576 == 0, "vllm_pd_memory.xml 中的值 %s 不是 1048576（1 MiB）的整数倍" % m[0])
+
+    def live():
+        v = int(p.query("SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage'").strip())
+        if m:
+            need(v == int(m[0]), "ClickHouse 尚未读取新的上限：运行中为 %d 字节（约 10 秒内读取配置）" % v)
+        return v
+    v = wait_for(live)
+    if m:
+        return "上限 %d MiB，ClickHouse 已生效" % (v // 1048576)
+    return "未设上限（vllm_pd_memory.xml 为空），ClickHouse 按机器内存的比例取值，现为 %d MiB" % (v // 1048576)
+
+
+@check("面板二 %s/%s：保留天数")
+def c_p2_ttl(project, cluster):
+    p = P2(project, cluster)
+    days = p.ch_env.get("SUMMARY_TTL_DAYS", "")
+    need(days.isdigit() and int(days) > 0, "clickhouse.env 的 SUMMARY_TTL_DAYS 应为正整数，现为「%s」" % days)
+    for t in CH_TABLES:
+        q = p.query("SELECT engine_full FROM system.tables WHERE database = 'vllm_pd' AND name = '%s'" % t)
+        need(q.strip(), "没有表 vllm_pd.%s" % t)
+        got = re.findall(r"toIntervalDay\((\d+)\)", q)
+        need(got == [days], "vllm_pd.%s 的保留天数为 %s，clickhouse.env 为 %s（执行建表任务）" % (t, "、".join(got) or "未设", days))
+    return "%s 天，vllm_pd.%s 与 clickhouse.env 一致" % (days, "、".join(CH_TABLES))
+
+
+@check("面板二 %s/%s：口令副本与登录")
+def c_p2_passwords(project, cluster):
+    p = P2(project, cluster)
+    rows = p.copies()
+    for where, k, v in rows:
+        need(v and "{" not in v and "<" not in v, "%s 未填写" % where)
+    for k, user, label in CH_ACCOUNTS:
+        ds = {digest(v) for where, kk, v in rows if kk == k}
+        need(len(ds) == 1, "%s口令的各副本不一致：%s" % (label, "；".join(
+            "%s 摘要 %s" % (where, digest(v)[:8]) for where, kk, v in rows if kk == k)))
+    admin = p.ch_env["CH_ADMIN_PASSWORD"]
+    need(p.running_admin() == admin, "运行中的 ClickHouse 容器的管理员口令与文件不同（执行 docker compose up -d %s）" % p.svc)
+    for k, user, label in CH_ACCOUNTS:
+        p.query("SELECT 1", user, p.ch_env[k])
+    n = len(rows)
+    return "%d 处副本中三个口令各自一致，运行中的容器与文件一致，三个账号都能登录" % n
+
+
+@check("面板二 %s/%s：入库进程")
+def c_p2_ingest(project, cluster):
+    p = P2(project, cluster)
+    c = p.inspect(p.ingest)
+    need(c["State"].get("Running"), "入库进程容器 %s 没有运行" % p.ingest)
+    started = c["State"].get("StartedAt", "")
+    import datetime
+    t = datetime.datetime.strptime(started[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp()
+    need(t >= os.stat(p.ch_env_path).st_mtime - 1,
+         "入库进程在 clickhouse.env 最近一次修改之前启动，尚未读取新的设置（执行 docker compose restart ingest-%s）" % cluster)
+    return "%s 运行中，启动于 clickhouse.env 最近一次修改之后" % p.ingest
+
+
+@check("面板二 %s/%s：Grafana 数据源")
+def c_p2_ds(project, cluster):
+    p = P2(project, cluster)
+    g = Grafana()
+    d = g.get("/api/datasources/uid/" + urllib.parse.quote(p.ds), allow404=True)
+    need(d, "Grafana 中没有数据源 %s" % p.ds)
+    need(d.get("readOnly"), "数据源 %s 不是预置数据源" % p.ds)
+
+    def health():
+        code, body = http_get(g.url, "/api/datasources/uid/%s/health" % urllib.parse.quote(p.ds), g.h, timeout=40)
+        need(code == 200, "数据源 %s 的连接测试失败：HTTP %d %s（口令改动后执行 grafana_reload.py）" % (p.ds, code, body.strip()[:160]))
+    wait_for(health)
+    return "%s 为预置数据源，连接测试通过" % p.ds
+
+
+def cmd_panel2_ch(args):
+    c_p2_container(*args)
+    c_p2_memory(*args)
+    c_p2_ttl(*args)
+    c_p2_passwords(*args)
+    c_p2_ingest(*args)
+    c_p2_ds(*args)
+
+
+def cmd_panel2_passwords(args):
+    c_p2_passwords(*args)
+
+
+@check("面板二 %s/%s：改名保留的数据目录")
+def c_p2_datadir(project, cluster):
+    project_dir(project, PANEL2)
+    orig = "/data/%s-clickhouse-%s" % (project, cluster)
+    kept = orig + ".removed"
+    need(not os.path.exists(orig), "%s 仍在：先执行改名" % orig)
+    need(os.path.isdir(kept) and not os.path.islink(kept), "没有目录 %s" % kept)
+    users = []
+    for c in docker("/containers/json?all=1"):
+        for m in c.get("Mounts") or []:
+            src = m.get("Source") or ""
+            if src == orig or src.startswith(orig + "/") or src == kept or src.startswith(kept + "/"):
+                users.append("%s（%s）" % (c["Names"][0].lstrip("/"), src))
+    need(not users, "仍有容器挂载这个目录：%s" % "、".join(users))
+    size, files = 0, 0
+    for root, dirs, fs in os.walk(kept):
+        for f in fs:
+            try:
+                size += os.lstat(os.path.join(root, f)).st_size
+                files += 1
+            except OSError:
+                pass
+    return "%s：%d 个文件，共 %.1f GiB；没有容器挂载它或原目录" % (kept, files, size / 1073741824.0)
+
+
+def cmd_panel2_datadir(args):
+    c_p2_datadir(*args)
+
+
+# ---------------------------------------------------------------- Grafana 数据源
+
+def ds_file(project):
+    return os.path.join(project_dir(project, PROJECTS), "grafana", "datasources.yaml")
+
+
+def ds_deleted_names(path):
+    out, sec = [], None
+    for raw in read(path).splitlines():
+        if re.match(r"^\w+:", raw):
+            sec = raw.split(":", 1)[0]
+            continue
+        m = re.match(r"^\s*-\s+name:\s*(.*)$", raw)
+        if sec == "deleteDatasources" and m:
+            out.append(m.group(1).strip().strip("\"'"))
+    return out
+
+
+def file_mode_ok(path):
+    st = os.stat(path)
+    need(st.st_uid == 0 and st.st_gid == 0, "%s 的属主不是 root:root" % path)
+    need(st.st_mode & 0o777 == 0o640, "%s 的权限为 %o，应为 640" % (path, st.st_mode & 0o777))
+
+
+@check("数据源 %s/%s")
+def c_datasource(project, uid):
+    f = ds_file(project)
+    file_mode_ok(f)
+    found = [(n, l) for n, l in datasource_blocks(f) if ds_fields(l).get("uid") == uid]
+    need(len(found) == 1, "%s 中 uid 为 %s 的数据源有 %d 个" % (f, uid, len(found)))
+    fields = ds_fields(found[0][1])
+    name = found[0][0]
+    need(name not in ds_deleted_names(f), "%s 同时写在 deleteDatasources 中" % name)
+    for p in PROJECTS:
+        if p == project:
+            continue
+        o = ds_file(p)
+        if os.path.isfile(o):
+            dup = [n for n, l in datasource_blocks(o) if n == name or ds_fields(l).get("uid") == uid]
+            need(not dup, "项目 %s 中已有同名或同 UID 的数据源 %s" % (p, "、".join(dup)))
+    g = Grafana()
+
+    def live():
+        d = g.get("/api/datasources/uid/" + urllib.parse.quote(uid), allow404=True)
+        need(d, "Grafana 中没有数据源 %s（执行 grafana_reload.py）" % uid)
+        need(d.get("readOnly"), "数据源 %s 不是预置数据源" % uid)
+        for k in ("name", "type", "url"):
+            if k in fields:
+                need(str(d.get(k, "")) == fields[k], "数据源 %s 的 %s 为 %s，文件中为 %s（执行 grafana_reload.py）" % (uid, k, d.get(k), fields[k]))
+        return d
+    d = wait_for(live)
+    code, body = http_get(g.url, "/api/datasources/uid/%s/health" % urllib.parse.quote(uid), g.h, timeout=40)
+    need(code == 200, "数据源 %s 的连接测试失败：HTTP %d %s" % (uid, code, body.strip()[:160]))
+    return "名称 %s，类型 %s，%s；为预置数据源，与文件一致，连接测试通过" % (d["name"], d["type"], d.get("url") or "无地址")
+
+
+def cmd_datasource(args):
+    c_datasource(*args)
+
+
+@check("数据源 %s 没有被看板引用")
+def c_ds_unused(uid):
+    g = Grafana()
+    refs = []
+    for b in g.get("/api/search?type=dash-db&limit=5000"):
+        doc = g.get("/api/dashboards/uid/" + urllib.parse.quote(b["uid"]), allow404=True)
+        if doc and ('"uid": "%s"' % uid in json.dumps(doc["dashboard"]) or '"%s"' % uid == json.dumps(doc["dashboard"].get("datasource"))):
+            refs.append("%s（%s）" % (b["uid"], b.get("title")))
+    need(not refs, "以下看板引用它：%s" % "、".join(refs))
+    return "Grafana 中没有看板引用这个 UID"
+
+
+def cmd_ds_unused(args):
+    c_ds_unused(args[0])
+
+
+@check("数据源 %s/%s 已删除")
+def c_ds_removed(project, uid):
+    f = ds_file(project)
+    file_mode_ok(f)
+    need(all(ds_fields(l).get("uid") != uid for n, l in datasource_blocks(f)), "%s 中仍定义了 uid 为 %s 的数据源" % (f, uid))
+    g = Grafana()
+    wait_for(lambda: need(not g.get("/api/datasources/uid/" + urllib.parse.quote(uid), allow404=True),
+                          "Grafana 中仍有数据源 %s（名称是否写进 deleteDatasources，是否执行 grafana_reload.py）" % uid))
+    return "%s 中已删除，Grafana 中已没有" % os.path.relpath(f, P)
+
+
+def cmd_ds_removed(args):
+    c_ds_removed(*args)
+
+
 # ---------------------------------------------------------------- 自定义看板
 
 def board_files(d):
@@ -907,6 +1260,12 @@ COMMANDS = {
     "panel1-mount": (cmd_panel1_mount, 2, 2),
     "panel1-removed": (cmd_panel1_removed, 2, 2),
     "panel2-removed": (cmd_panel2_removed, 2, 2),
+    "panel2-ch": (cmd_panel2_ch, 2, 2),
+    "panel2-passwords": (cmd_panel2_passwords, 2, 2),
+    "panel2-datadir": (cmd_panel2_datadir, 2, 2),
+    "datasource": (cmd_datasource, 2, 2),
+    "datasource-unused": (cmd_ds_unused, 1, 1),
+    "datasource-removed": (cmd_ds_removed, 2, 2),
     "boards": (cmd_boards, 1, 1),
     "board-removed": (cmd_board_removed, 1, 1),
 }
