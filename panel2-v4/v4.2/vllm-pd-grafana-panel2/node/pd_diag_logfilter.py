@@ -29,11 +29,11 @@ What it does in each process, driven by segments.json (the same file the monitor
     named pairs (cand_maps), the values added (cand_applied), steps whose named requests did not get every value before
     the step left the buffer (cand_unpaired), and steps pushed out by hold_steps before hold_seconds (cand_evicted_full);
   - every minute it writes one self-check line (event "pd_filter_selfcheck");
-    T58: the line carries diag_level, the PD_DIAG_LEVEL in effect in this process (1, 2 or 3; see _diag_level);
+    the line carries diag_level, the PD_DIAG_LEVEL in effect in this process (1, 2 or 3; see _diag_level);
   - when segments.json changes on disk it is read again, without restarting vLLM.
 Any error is caught and counted here; nothing is raised into vLLM.
 
-Output (T62): no files. Every line written gets a role (api, engine, worker, pool; mooncake below) and is put into the
+Output: no files. Every line written gets a role (api, engine, worker, pool; mooncake below) and is put into the
 instance buffer of this vLLM instance, which the API server process keeps in memory and patch 01 serves as
 GET /pd_diag/v1/lines (claim_ring() below). Each line is
   2026-11-11T09:30:01.123+08:00 (EngineCore_DP0 pid=4711) INFO [pd_diagnostics.py:104] [PD_DIAG] {...}
@@ -324,7 +324,7 @@ class _Req:
 
 
 def _diag_level():
-    """T58: the PD_DIAG_LEVEL in effect in this process, for the self-check line. The patches' own pd_diagnostics.diag_level()
+    """the PD_DIAG_LEVEL in effect in this process, for the self-check line. The patches' own pd_diagnostics.diag_level()
     (a (level, source) pair) when that module is already loaded (nothing is imported here), else the same rule on the
     environment: exactly "1", "2" or "3" is that level; unset, empty or anything else (" 2 ", "2x", "0") is 3. Never raises."""
     try:
