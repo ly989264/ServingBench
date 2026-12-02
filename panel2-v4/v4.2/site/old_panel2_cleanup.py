@@ -5,6 +5,7 @@
   python3 -I -S -B old_panel2_cleanup.py monitor remove    监控机，root：卸载仍在运行的部分，残留目录移到备份目录，再核对一次
   python3 -I -S -B old_panel2_cleanup.py node check        glm53-1 每台机器，root：只读，只看本机
   python3 -I -S -B old_panel2_cleanup.py node remove       glm53-1 每台机器，root：旧节点文件和诊断日志目录移到备份目录
+  python3 -I -S -B old_panel2_cleanup.py node restore      glm53-1 每台机器，root：回退时把 node remove 移走的目录按移动记录移回
 
 每项一行：「已清理」表示该项不存在，「待清理」表示该项还在、remove 会处理，「保留」表示按方案不动，「仅列出」表示不在本脚本的
 处理范围内，只报告现状。最后一行为 RESULT：没有待清理项时为 OK。
@@ -23,8 +24,14 @@ monitor remove 的处理：
 备份目录中的「移动记录.txt」逐行写明「原路径 → 新路径」，回退时按它原样移回。
 
 node remove 的处理：停止旧面板二的 mock 写入程序（只在 mock 模式下存在），然后把 /data/pd-diag/conf、/data/pd-diag/logs 和
-旧面板二的节点目录 /root/vllm-timing-node 移到 /data/pd-diag-old-panel2-<日期时间>/。有进程仍在使用这些目录（命令行、
-环境变量、工作目录或打开的文件）或有容器直接挂载这些目录（或其中的路径）时不移动；/data/pd-diag 下已有新面板二的文件（fetcher、kit-*、backup-*）时不处理。
+旧面板二的节点目录 /root/vllm-timing-node 移到 /data/pd-diag-old-panel2-<日期时间>/；与它不在同一文件系统的目录（/root 与 /data
+分属两个文件系统时的 /root/vllm-timing-node）移到所在目录下同名的 pd-diag-old-panel2-<日期时间>/，同样写进移动记录。有进程仍在使用这些目录（命令行、
+环境变量、工作目录或打开的文件）或有容器直接挂载这些目录（或其中的路径）时不移动；/data/pd-diag 下有新面板二仍在使用的安装
+（backup-*/<容器名>/MANIFEST.json，回退后改名为 MANIFEST.json.restored）时不处理。
+
+node restore 的处理：读取最近一个 /data/pd-diag-old-panel2-<日期时间>/移动记录.txt，逐行把目录移回原路径。原路径上已有目录
+（新面板二运行期间写入的 /data/pd-diag/logs 等）时，先把它移到同一备份目录下的 new-panel2-<日期时间>/，再移回旧目录，
+不删除任何文件；原路径或备份中的目录仍被使用时不移动。移回之后核对一次，各目录都回到原路径时为 RESULT: OK。
 标准库，Python 3.6 及以上；不打印口令。
 """
 import base64
@@ -67,7 +74,7 @@ VEC_IMAGE = "timberio/vector:0.61.0-debian"
 REPORT_ONLY = (("注册表", "/root/.vllm-pd-clusters.json"), ("面板一手册的变量文件", "/root/vllm-pd-boards/vars.sh"))
 NODE_DIR = "/data/pd-diag"
 NODE_MOVE = (NODE_DIR + "/conf", NODE_DIR + "/logs", "/root/vllm-timing-node")
-NODE_NEW = re.compile(r"^(fetcher|kit-.*|backup-.*)$")
+NODE_NEW = re.compile(r"^backup-.*$")   # an installation of the new panel: backup-<版本>/<容器名>/MANIFEST.json
 MOCK = re.compile(r"pd032_mock|vllm-timing-node/|node_mock\.sh")
 
 
@@ -488,9 +495,15 @@ def node_users(d, cmd, conts):
 
 
 def node_state():
+    """Processes, the old panel's mock writers, and the new panel's installations still in place (a container's backup
+    with its MANIFEST.json; a rollback renames it to MANIFEST.json.restored; conf/ holds the node files' record)."""
     cmd = procs()
     mock = sorted(p for p, c in cmd.items() if MOCK.search(c))
-    new = sorted(x for x in os.listdir(NODE_DIR) if NODE_NEW.match(x)) if os.path.isdir(NODE_DIR) else []
+    new = []
+    for b in sorted(os.listdir(NODE_DIR)) if os.path.isdir(NODE_DIR) else []:
+        if NODE_NEW.match(b) and os.path.isdir(os.path.join(NODE_DIR, b)):
+            new += ["%s/%s" % (b, c) for c in sorted(os.listdir(os.path.join(NODE_DIR, b)))
+                    if c != "conf" and os.path.isfile(os.path.join(NODE_DIR, b, c, "MANIFEST.json"))]
     return cmd, mock, new
 
 
@@ -518,16 +531,17 @@ def cmd_node_check(o):
         users = [u for u in node_users(d, cmd, conts) if not any(("进程 %d（" % p) in u for p in mock)]
         o.line("待清理", "目录 %s：%d 个文件，%.1f GB%s" % (d, n, size / 2 ** 30, "；仍被使用：%s" % "、".join(users[:3]) if users else ""))
     if new:
-        o.line("仅列出", "%s 下有新面板二的文件 %s：node remove 不处理本机" % (NODE_DIR, "、".join(new)))
-    olds = sorted(x for x in os.listdir("/data") if x.startswith("pd-diag-old-panel2-")) if os.path.isdir("/data") else []
+        o.line("仅列出", "%s 下有新面板二仍在使用的安装 %s：node remove 不处理本机" % (NODE_DIR, "、".join(new)))
+    olds = ["%s/%s" % (top, x) for top in ("/data", "/root") if os.path.isdir(top)
+            for x in sorted(os.listdir(top)) if x.startswith("pd-diag-old-panel2-")]
     if olds:
-        o.line("仅列出", "已有的备份目录：%s" % "、".join("/data/" + x for x in olds))
+        o.line("仅列出", "已有的备份目录：%s" % "、".join(olds))
 
 
 def cmd_node_remove(o):
     cmd, mock, new = node_state()
     if new:
-        print("错误：%s 下有新面板二的文件 %s，没有做任何改动" % (NODE_DIR, "、".join(new)))
+        print("错误：%s 下有新面板二仍在使用的安装 %s，没有做任何改动" % (NODE_DIR, "、".join(new)))
         return 2
     if mock:
         left = stop_pids(mock)
@@ -543,11 +557,15 @@ def cmd_node_remove(o):
             o.line("出错", "目录 %s 仍被使用，没有移动：%s" % (d, "、".join(users[:3])))
             continue
         os.makedirs(bk, exist_ok=True)
-        dst = os.path.join(bk, os.path.basename(d))
+        root = bk
         try:
-            if os.stat(bk).st_dev != os.stat(d).st_dev:
-                o.line("出错", "目录 %s 与 %s 不在同一文件系统，没有移动" % (d, bk))
-                continue
+            if os.stat(bk).st_dev != os.stat(d).st_dev:   # e.g. /root on another file system than /data
+                root = os.path.join(os.path.dirname(d), os.path.basename(bk))
+                os.makedirs(root, exist_ok=True)
+                if os.stat(root).st_dev != os.stat(d).st_dev:
+                    o.line("出错", "目录 %s 与 %s 不在同一文件系统，没有移动" % (d, root))
+                    continue
+            dst = os.path.join(root, os.path.basename(d))
             os.rename(d, dst)
         except OSError as e:
             o.line("出错", "目录 %s 移动失败：%s" % (d, e))
@@ -563,9 +581,65 @@ def cmd_node_remove(o):
     cmd_node_check(o)
 
 
+def cmd_node_restore(o):
+    olds = sorted(x for x in os.listdir("/data") if x.startswith("pd-diag-old-panel2-")) if os.path.isdir("/data") else []
+    recs = [os.path.join("/data", x, "移动记录.txt") for x in olds if os.path.isfile(os.path.join("/data", x, "移动记录.txt"))]
+    if not recs:
+        print("没有 /data/pd-diag-old-panel2-*/移动记录.txt：node remove 没有移动过目录，没有做任何改动")
+        return 0
+    rec = recs[-1]
+    bk = os.path.dirname(rec)
+    print("移动记录 %s" % rec, flush=True)
+    pairs = []
+    for x in read(rec).splitlines():
+        if " → " in x and not x.startswith("#"):
+            src, dst = x.split(" → ", 1)
+            pairs.append((src.strip(), dst.strip()))
+    cmd, conts = procs(), containers()
+    aside = os.path.join(bk, "new-panel2-" + time.strftime("%Y%m%d-%H%M%S"))
+    for src, dst in pairs:
+        if not os.path.isdir(dst):
+            if os.path.isdir(src):
+                print("目录 %s：已在原路径，备份中没有 %s，不用移回" % (src, dst), flush=True)
+            else:
+                o.line("出错", "目录 %s：备份中的 %s 不存在" % (src, dst))
+            continue
+        users = node_users(dst, cmd, conts) + (node_users(src, cmd, conts) if os.path.isdir(src) else [])
+        if users:
+            o.line("出错", "目录 %s 仍被使用，没有移回：%s" % (src, "、".join(users[:3])))
+            continue
+        try:
+            if os.path.lexists(src):
+                os.makedirs(aside, exist_ok=True)
+                os.rename(src, os.path.join(aside, os.path.basename(src)))
+                with open(rec, "a", encoding="utf-8") as f:
+                    f.write("# 移回时：%s → %s\n" % (src, os.path.join(aside, os.path.basename(src))))
+                print("目录 %s：原路径上已有的内容移到 %s" % (src, os.path.join(aside, os.path.basename(src))), flush=True)
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            os.rename(dst, src)
+        except OSError as e:
+            o.line("出错", "目录 %s 移回失败：%s" % (src, e))
+            continue
+        with open(rec, "a", encoding="utf-8") as f:
+            f.write("# 移回时：%s → %s\n" % (dst, src))
+        print("目录 %s：已从 %s 移回" % (src, dst), flush=True)
+    print("---- 移回后核对 ----", flush=True)
+    for src, dst in pairs:
+        if os.path.isdir(src) and not os.path.isdir(dst):
+            n, size = dir_size(src)
+            print("%-4s  目录 %s：已在原路径（%d 个文件，%.1f GB）" % ("通过", src, n, size / 2 ** 30))
+        else:
+            o.line("出错", "目录 %s：没有回到原路径" % src)
+    if o.err:
+        print("RESULT: 出错 %d 项" % o.err)
+        return 1
+    print("RESULT: OK（%d 个目录已移回原路径）" % len(pairs))
+    return 0
+
+
 def main():
     a = sys.argv[1:]
-    if len(a) != 2 or a[0] not in ("monitor", "node") or a[1] not in ("check", "remove"):
+    if len(a) != 2 or a[0] not in ("monitor", "node") or a[1] not in ("check", "remove", "restore") or a == ["monitor", "restore"]:
         print(__doc__.split("\n\n")[1])
         return 2
     if sys.flags.isolated != 1 or sys.flags.no_site != 1 or sys.flags.dont_write_bytecode != 1:
@@ -576,7 +650,9 @@ def main():
         return 2
     o = Out()
     rc = {"monitor check": cmd_monitor_check, "monitor remove": cmd_monitor_remove,
-          "node check": cmd_node_check, "node remove": cmd_node_remove}[" ".join(a)](o)
+          "node check": cmd_node_check, "node remove": cmd_node_remove, "node restore": cmd_node_restore}[" ".join(a)](o)
+    if a == ["node", "restore"]:
+        return rc
     return rc if rc else o.finish()
 
 

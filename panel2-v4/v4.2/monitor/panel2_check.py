@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""面板二 v4.2.2 监控机侧检查脚本：线上 glm53-0、glm53-1、glm53-2 上线操作单中监控机侧的检查。
-只读：不写文件，不启动或停止容器。放在材料目录 /root/panel2-v4.2.2/（与 panel2-v4.2.2.tar 同一目录），以 root 执行。
+"""面板二 v4.2.3 监控机侧检查脚本：线上 glm53-0、glm53-1、glm53-2 上线操作单中监控机侧的检查。
+只读：不写文件，不启动或停止容器。放在材料目录 /root/panel2-v4.2.3/（与 panel2-v4.2.3.tar 同一目录），以 root 执行。
 每项检查打印一行「通过」或「不通过：原因」，最后一行为 RESULT。<集群> 可写一个集群，或用逗号隔开的几个集群。
 
   python3 panel2_check.py before  <项目目录> <集群>                   前提：项目为空，文件夹、端口、网络、镜像、插件
-  python3 panel2_check.py release <项目目录>                          运行镜像和发布目录（文件、版本、属主 root:root）
+  python3 panel2_check.py release <项目目录>                          材料中的发布包、运行镜像和发布目录（文件、版本、属主 root:root）
   python3 panel2_check.py owner   <项目目录>                          releases/<项目>/ 下全部文件的属主是否为 root:root
   python3 panel2_check.py files   <项目目录> <集群>                   备份和放入的文件
   python3 panel2_check.py up      <项目目录> <集群>                   容器、建表、入库进程在运行，Grafana 数据源能连接
@@ -13,7 +13,8 @@
                                                                       变量不使采集进程的地址经过代理（只打印变量名）
   python3 panel2_check.py linked  <项目目录> <集群>                   入库进程已连上采集进程并核对通过（最多等 2 分钟）
   python3 panel2_check.py board   <项目目录> <集群>                   看板文件、Grafana 中的数据源和看板
-  python3 panel2_check.py data    <项目目录> <集群> [--minutes <分钟，默认 60>]   看板的全部查询（最多等 2 分钟）
+  python3 panel2_check.py data    <项目目录> <集群> [--minutes <分钟，默认 60>]   看板的全部查询（最多等 2 分钟），
+                                                                      D 侧两张分段表中各组的合计行在该组最下面
   python3 panel2_check.py removed <项目目录> <集群>                   回退的结果
 
 <项目目录> 为 /data/grafana/panels/projects/<项目>，其上两级为面板根目录。Grafana 账号取自环境变量 GRAFANA_URL、
@@ -38,7 +39,7 @@ import urllib.request
 urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-VERSION = "v4.2.2"
+VERSION = "v4.2.3"
 RELEASE_TAR = "panel2-%s.tar" % VERSION
 PYTHON_IMAGE = "python:3.12.16-slim"
 PYTHON_VERSION = "Python 3.12.16"
@@ -47,6 +48,8 @@ PLUGIN = "grafana-clickhouse-datasource"
 CREDENTIALS_FILE = "/root/.vllm-pd-grafana.env"
 GRAFANA_KEYS = ("GRAFANA_URL", "GRAFANA_USER", "GRAFANA_PASSWORD", "GRAFANA_TOKEN")
 KEY_PANELS = ("请求数", "P 侧分段时延分布", "D 侧分段时延分布", "Top-100 最慢请求")
+SUM_TABLES = ("D 侧分段时延分布", "D 侧分段明细")
+SUM_GROUPS = ("第一步", "第二步起 · 每步")
 
 
 class Out:
@@ -241,6 +244,7 @@ def cmd_before(p, o, clusters):
 
 
 def cmd_release(p, o):
+    sums_check(o, "发布包", RELEASE_TAR)
     rc, out = run(["docker", "run", "--rm", "--network", "none", PYTHON_IMAGE, "python3", "-V"])
     o.check(last(out) == PYTHON_VERSION, "运行镜像 %s 能运行（%s）" % (PYTHON_IMAGE, PYTHON_VERSION),
             "运行镜像 %s 不能运行：%s" % (PYTHON_IMAGE, last(out)[:120]))
@@ -492,25 +496,49 @@ def data_checks(g, uid, minutes):
     panels = []
     for x in d.get("panels") or []:
         panels += [x] + (x.get("panels") or [])
-    n, errs, rows_of = 0, 0, {}
+    n, errs, rows_of, labels_of = 0, 0, {}, {}
     for x in panels:
         for t in x.get("targets") or []:
             if not t.get("rawSql"):
                 continue
             ds = dict(t.get("datasource") or x.get("datasource") or {})
             ds["uid"] = subst(ds.get("uid") or "")
-            err, rows, _ = query(dict(t, rawSql=subst(t["rawSql"]), refId=t.get("refId", "A"), datasource=ds))
+            err, rows, first = query(dict(t, rawSql=subst(t["rawSql"]), refId=t.get("refId", "A"), datasource=ds))
             n += 1
             if err:
                 errs += 1
                 out.append((False, "", "「%s」的查询报错：%s" % (x.get("title"), str(err)[:200])))
             rows_of[x.get("title")] = rows_of.get(x.get("title"), 0) + rows
+            if first and x.get("title") not in labels_of:
+                labels_of[x.get("title")] = first
     if not errs:
         out.append((True, "看板的 %d 个查询都没有报错（最近 %d 分钟）" % (n, minutes), ""))
     hint = "（看板变量 %s 没有取值）" % "、".join(empty) if empty else ""
     for t in KEY_PANELS:
         out.append((rows_of.get(t, 0) > 0, "「%s」有数据" % t, "「%s」没有数据%s：集群有流量约 1 分钟后再执行本命令" % (t, hint)))
+    for t in SUM_TABLES:
+        if t in labels_of:
+            bad = sum_rows_misplaced(labels_of[t])
+            out.append((not bad, "「%s」中%s都在该组最下面" % (t, "、".join(g + "合计" for g in SUM_GROUPS)),
+                        "「%s」中这些合计行不在该组最下面：%s" % (t, "、".join(bad))))
+        elif t == SUM_TABLES[0]:
+            out.append((False, "", "「%s」没有结果，无法核对合计行的位置" % t))
     return out
+
+
+def sum_rows_misplaced(labels):
+    """The group sum rows of a D segment table that are not the last row of their group: the rows between the group's
+    title row and its sum row are all segments of the group (drawn with ├ └ │ or the indent), the row after it is not."""
+    seg = lambda x: x[:1] in ("├", "└", "│", "\u00a0")
+    bad = []
+    for g in SUM_GROUPS:
+        if g not in labels or g + "合计" not in labels:
+            bad.append(g + "合计（没有这一行或组标题）")
+            continue
+        h, i = labels.index(g), labels.index(g + "合计")
+        if not (h + 1 < i and all(seg(x) for x in labels[h + 1:i]) and (i + 1 == len(labels) or not seg(labels[i + 1]))):
+            bad.append(g + "合计")
+    return bad
 
 
 def cmd_data(p, o, minutes):

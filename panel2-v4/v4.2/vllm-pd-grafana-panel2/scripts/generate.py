@@ -197,7 +197,7 @@ def else_expr(tree, role, alias=None):
 def rows_of(tree, role, with_else=True):
     """The rows of a side's segment tables. P: the proxy and first-token segments, else, P 合计, then the background under
     「后台任务」. D: the proxy segment, the first step under 「第一步」 and the later steps under 「第二步起 · 每步」, each group
-    led by its sum row, else, D 合计.
+    closed by its sum row, else, D 合计.
     The single-request tables leave else out (with_else=False)."""
     side = tree.sides[role]
     rows = []
@@ -216,15 +216,15 @@ def rows_of(tree, role, with_else=True):
         for t in tops:
             t.role_tops = tops
         rows.append(Row(title, "header", "CAST(NULL AS Nullable(Float64))", set(), share=False, depth=0, kind="header"))
+        for top in tops:
+            add(top, True)
         if phase:
-            # the group's sum row right below its title (D only): its first-level segments that take a share
+            # the group's sum row at the bottom of the group (D only): its first-level segments that take a share
             # of D 合计, per step for the later steps as the segments of the group
             kids = share_tops(tree, role, (phase,))
             if kids:
                 rows.append(Row(title + "合计", "fold", sum_expr(kids), set().union(*(n.procs() for n in kids)), False, True,
                                 phase == "tpot", (), 1, min(n.from_level for n in kids), kind="sum"))
-        for top in tops:
-            add(top, True)
 
     for top in side["proxy"]:
         add(top)

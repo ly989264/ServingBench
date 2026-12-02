@@ -10,6 +10,8 @@
                               their anchors, the p2d patch replayed on this container's mooncake_connector.py, the own
                               modules copied, the replacement library in place, the node files written, the two exports
                               written before the launch line; every result checked
+  exports <backup> <start>    this container's vLLM stopped, installed: the two exports written into the start file,
+                              which the backup then holds as well (an install whose start file was left as it was)
   restore <backup>            cluster stopped: every file of the backup put back, the files the installation added removed
 
 Everything is computed in memory and checked before the first file is written; a file is written to a temporary name
@@ -371,6 +373,47 @@ def m_install(kit, bk, start):
     return 0
 
 
+def m_exports(bk, start):
+    """The two exports into an installed container's start file, the file first added to the backup."""
+    root = lib()
+    n = vllm_procs()
+    if n:
+        out("error", "vLLM 仍在运行（%d 个进程）" % n)
+        return 1
+    st, why = state(root, bk)
+    if st != "installed":
+        out("error", "文件状态为 %s：%s" % (st, ";".join(why[:6])))
+        return 1
+    text = open(start, encoding="utf-8").read()
+    ex = exports_state(text)
+    out("exports_before", ex.split()[0])
+    if ex == "ok":
+        out("exports_written", 0)
+        return 0
+    if ex != "absent":
+        out("error", "启动文件 %s：%s" % (start, ex))
+        return 1
+    man = read_backup(bk)
+    if start not in man["files"]:
+        dst = os.path.join(bk, "files", start.lstrip("/"))
+        copy_atomic(start, dst)
+        if sha(dst) != sha(start):
+            out("error", "备份 %s 与原文件不符" % start)
+            return 1
+        man["files"][start] = sha(start)
+    new = with_exports(text).encode("utf-8")
+    man["result"][start] = hashlib.sha256(new).hexdigest()
+    write_atomic(os.path.join(bk, "MANIFEST.json"), json.dumps(man, indent=1, sort_keys=True).encode("utf-8"))
+    write_atomic(start, new, os.stat(start).st_mode & 0o777)
+    out("exports_written", 1)
+    st2, why2 = state(root, bk)
+    out("state_after", st2)
+    if st2 != "installed" or exports_state(open(start, encoding="utf-8").read()) != "ok":
+        out("error", "写入后的启动文件与计算结果不符")
+        return 1
+    return 0
+
+
 def m_restore(bk):
     root = lib()
     man = read_backup(bk)
@@ -423,6 +466,8 @@ def main():
         return m_probe(args[0] if args else "", args[1] if len(args) > 1 else "")
     if mode == "install":
         return m_install(args[0], args[1], args[2] if len(args) > 2 else "")
+    if mode == "exports":
+        return m_exports(args[0], args[1])
     if mode == "restore":
         return m_restore(args[0])
     out("error", "unknown mode %s" % mode)
