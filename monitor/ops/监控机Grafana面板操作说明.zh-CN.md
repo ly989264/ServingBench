@@ -1,0 +1,1378 @@
+# 监控机 Grafana 面板操作说明
+
+## 总览
+
+**适用范围。** 本说明用于面板整理完成后的内网监控机：全部面板在宿主机的 `/data/grafana/panels/` 下，按项目组织，共用一个由 compose 管理的 Grafana（容器 `vllm-pd-grafana`）。目录、项目和端口段的现状见仓库中的 `site/内网现状.md`。
+
+**操作一览。** 所有操作都只在监控机上进行（面板二增加集群另需在集群各机器上安装，见第 6 节），都不重启 Grafana。
+
+| 节 | 操作 | 机器 | 对服务的影响 |
+|---|---|---|---|
+| 1 | 准备：放置检查脚本（只做一次） | 监控机 | 无 |
+| 2 | 面板一：增加集群 | 监控机 | 无；新集群的看板在第 11 步后出现 |
+| 3 | 面板一：修改抓取目标 | 监控机 | 该集群的 Prometheus 重新读取配置，不停止抓取 |
+| 4 | 面板一：看板版本升级 | 监控机 | 该项目全部集群的看板约 10 秒内换成新版本；Prometheus 重新读取配置，不停止抓取 |
+| 5 | 面板一：删除集群 | 监控机 | 该集群的看板、数据源和 Prometheus 删除；其他集群不受影响 |
+| 6 | 面板二：增加集群 | 集群各机器、监控机 | 见所引用的部署操作单 |
+| 7 | 面板二：删除集群 | 监控机 | 该集群的看板、数据源、ClickHouse 和入库进程删除；其他集群不受影响 |
+| 8 | 自定义看板：新建看板目录 | 监控机 | 无 |
+| 9 | 自定义看板：增加或修改看板 | 监控机 | 只有该看板，约 10 秒后生效 |
+| 10 | 自定义看板：删除看板 | 监控机 | 只有该看板 |
+| 11 | 自定义看板：删除看板目录 | 监控机 | 该目录中的全部看板删除 |
+| 12 | 文件夹：增加、改名或移动 | 监控机 | 只有涉及的文件夹；其中看板的网址不变 |
+| 13 | 文件夹：删除 | 监控机、Grafana 网页 | 只有该文件夹（必须为空） |
+| 14 | 面板一：glm53-1 的 Prometheus 改为读取项目目录 | 监控机 | glm53-1 的 Prometheus 重建，约 10 秒没有抓取，看板上留一段空白；其他集群不受影响 |
+
+**组成。**
+
+| 名称 | 作用 |
+|---|---|
+| `tools/` | 宿主机 `/data/grafana/panels/tools/` 中的共用脚本，面板整理时已放好：`panel1_render.py`（按项目 `.env` 中的版本生成面板一各集群的抓取配置、看板和项目的两个预置文件）、`grafana_reload.py`（让 Grafana 重新读取数据源和看板提供者两类预置文件，不重启 Grafana）、`grafana_folders.py`（按 `grafana/folders.yaml` 建立文件夹、改正名称和上级，不删除文件夹）、`port_check.py`（只读检查端口和各项目端口段的余量） |
+| 检查脚本 `panels_check.py` | 本说明附带的只读检查脚本，第 1 节放到 `tools/` 中。子命令见第 1 节；每项打印一行「通过」或「不通过：原因」，最后一行为 `RESULT: OK` 或 `RESULT: FAIL` |
+| 文件夹布局 `grafana/folders.yaml` | 全部 Grafana 文件夹的 UID、名称和上级 |
+| 项目目录 `projects/<项目>/` | `compose.yaml`（本项目的容器）、`.env`（版本、镜像、端口段）、`grafana/dashboards.yaml`（看板提供者：看板目录与文件夹的对应关系）、`grafana/datasources.yaml`（数据源） |
+| 面板一集群目录 `projects/<项目>/clusters/<集群>/` | `cluster.env`（该集群在 Grafana 中的名称和 UID）、`inventory.json`（机器清单）；`prometheus/prometheus.yml` 和 `boards/` 中的两张看板由 `panel1_render.py` 生成，不手改 |
+| 备份目录 `backup/<操作>-<名称>/` | 每次操作前把要改的文件复制到这里；回退时从这里复制回去 |
+
+**占位符。** 下表之外的名称和路径都已写好。
+
+| 占位符 | 含义 | 取值 |
+|---|---|---|
+| `<项目>` | 面板一的项目 | 线上集群为 `vllm-panel1`，测试集群为 `vllm-test-panel1` |
+| `<集群>` | 集群名，小写字母、数字和 `-` | 例如 `glm53-3`；看板 UID `<项目>-prefill-<集群>` 不超过 40 个字符 |
+| `<面板二项目>` | 面板二的项目 | `vllm-panel2` 或 `vllm-test-panel2` |
+| `<型号文件夹 UID>` | 集群所属型号的顶层文件夹，例如 `GLM-5.3` | `grafana/folders.yaml` 中该文件夹一行的 `uid` |
+| `<基址>` | 新集群在项目端口段中的基址 | 第 2 节第 2 步 `port_check.py` 输出中该项目的「第一个空闲基址」 |
+| `<端口>` | 面板一 Prometheus 的主机端口 | `<基址>` 加 2 |
+| `<底本集群>` | 同一项目中机器组成与新集群相同的已有集群 | 例如 `glm53-0` |
+| `<版本>` | 面板一新版本号 | 例如 `v1.3` |
+| `<目录名>` | 自定义看板目录名，小写字母、数字和 `-` | 例如 `pypto-test` |
+| `<文件夹 UID>`、`<文件夹名称>` | 自定义看板或文件夹调整中的文件夹 | UID 只用字母、数字、`-`、`_`，不超过 40 个字符 |
+| `<看板 UID>`、`<看板文件>` | 自定义看板的 UID（文件中的 `uid`）和文件名 | 例如 `pypto-test-service`、`pypto-service.json` |
+
+**执行位置与命令的写法。** 除第 13 节第 4 步在 Grafana 网页上操作外，所有命令都在监控机的宿主机上以 root 执行，没有在容器内执行的命令。每个代码块是一条命令，按顺序逐条复制执行；写有占位符的命令，先把占位符换成实际值。需要编辑文件的步骤用 `vi` 打开文件，按该步给出的内容修改后保存。检查都由脚本完成，只看最后一行：`RESULT: OK` 即通过；不是时停止，带回以「不通过」开头的各行。其他命令报错时同样停止，带回报错。
+
+---
+
+## 第 1 节　准备：放置检查脚本
+
+只做一次。以后各节都用这个脚本检查。
+
+### 第 1 步：放置检查脚本（宿主机）
+
+**做什么。** 把 ServingBench 仓库目录 `monitor/ops/` 中的检查脚本放到监控机：
+
+| 文件 | 机器 | 完整路径 |
+|---|---|---|
+| `panels_check.py` | 监控机（宿主机） | `/data/grafana/panels/tools/panels_check.py` |
+
+`tools/` 目录在面板整理时已建立。按现场惯例拷入后，把属主改为 root（拷入方式可能保留原机器上的属主，`panels_probe.py` 会把它列为不通过）：
+
+```bash
+chown root:root /data/grafana/panels/tools/panels_check.py
+```
+
+核对校验值，应与仓库中 `SHA256SUMS` 的 `panels_check.py` 一行相同：
+
+```bash
+sha256sum /data/grafana/panels/tools/panels_check.py
+```
+
+**回退。** 删除该文件：
+
+```bash
+rm /data/grafana/panels/tools/panels_check.py
+```
+
+### 第 2 步：试运行（宿主机）
+
+**做什么。** 用 `folders` 子命令核对文件夹布局，确认脚本能读取 Grafana 的账号文件 `/root/.vllm-pd-grafana.env`。
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py folders
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+**子命令。**
+
+| 子命令 | 用于 |
+|---|---|
+| `folders` | 文件夹布局与 Grafana 一致，各提供者和 `cluster.env` 引用的文件夹都在 `folders.yaml` 中 |
+| `folder-empty <文件夹 UID>` | 删除文件夹之前：其中没有看板和下级文件夹，没有被引用 |
+| `panel1-new <项目> <集群>` | 面板一加集群：启动前核对 `cluster.env`、`inventory.json`、`compose.yaml` 和端口 |
+| `panel1 <项目> [<集群>]` | 面板一：生成文件与发布目录一致；看板、数据源和 Prometheus 正常 |
+| `panel1-removed <项目> <集群>` | 面板一删集群之后：容器、看板、数据源和提供者都已删除 |
+| `panel2-removed <面板二项目> <集群>` | 面板二删集群之后：容器、看板、数据源和提供者都已删除 |
+| `boards <看板目录>` | 自定义看板：文件合法、UID 不重复，Grafana 中为预置看板且在提供者的文件夹中 |
+| `board-removed <看板 UID>` | 自定义看板删除之后：Grafana 和各看板目录中都没有这个 UID |
+
+---
+
+## 第 2 节　面板一：增加集群
+
+为新集群建一个 Prometheus、Prefill 和 Decode 两张看板、一个数据源，看板放在 `<型号文件夹>/<集群>` 文件夹中。
+
+### 第 1 步：建备份目录（宿主机）
+
+**做什么。** 本节不从仓库放置文件，在监控机上新建或修改以下文件：
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 文件夹布局 | 监控机（宿主机） | `/data/grafana/panels/grafana/folders.yaml` | 加一个文件夹 |
+| 集群名称与 UID | 监控机（宿主机） | `/data/grafana/panels/projects/<项目>/clusters/<集群>/cluster.env` | 新建 |
+| 机器清单 | 监控机（宿主机） | `/data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json` | 新建 |
+| 项目的容器定义 | 监控机（宿主机） | `/data/grafana/panels/projects/<项目>/compose.yaml` | 加一个服务和一个数据卷 |
+
+建备份目录：
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel1-add-<集群>
+```
+
+**回退。** 删除备份目录：
+
+```bash
+rm -rf /data/grafana/panels/backup/panel1-add-<集群>
+```
+
+### 第 2 步：选定端口（宿主机）
+
+**做什么。** 查看各项目端口段的余量。在输出的「新集群端口段」部分找到 `<项目>` 一行，其中的「第一个空闲基址」即 `<基址>`，`<端口>` 为 `<基址>` 加 2。例如基址 18200，端口 18202。
+
+```bash
+python3 /data/grafana/panels/tools/port_check.py
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+### 第 3 步：备份要修改的文件（宿主机）
+
+```bash
+cp -p /data/grafana/panels/grafana/folders.yaml /data/grafana/panels/projects/<项目>/compose.yaml /data/grafana/panels/backup/panel1-add-<集群>/
+```
+
+没有输出。
+
+**回退。** 无需回退。
+
+### 第 4 步：加文件夹（宿主机）
+
+**做什么。** 在 `folders.yaml` 末尾加一行：新文件夹 `<集群>`，UID 为 `folder-<集群>`，上级为型号文件夹。先查看型号文件夹的 UID（`title` 为型号名称、没有 `parent` 的一行）：
+
+```bash
+cat /data/grafana/panels/grafana/folders.yaml
+```
+
+加一行：
+
+```bash
+echo '  - {uid: folder-<集群>, title: <集群>, parent: <型号文件夹 UID>}' >> /data/grafana/panels/grafana/folders.yaml
+```
+
+在 Grafana 中建立这个文件夹：
+
+```bash
+python3 /data/grafana/panels/tools/grafana_folders.py
+```
+
+最后一行应为 `RESULT: OK`，其中一行为「已建立：<集群>（folder-<集群>）」。核对：
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py folders
+```
+
+最后一行应为 `RESULT: OK`。
+
+新型号没有型号文件夹时，先按第 12 节加型号文件夹。
+
+**回退。** 恢复 `folders.yaml`，再按第 13 节第 4 步在网页上删除文件夹 `<集群>`：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-add-<集群>/folders.yaml /data/grafana/panels/grafana/folders.yaml
+```
+
+### 第 5 步：写 `cluster.env`（宿主机）
+
+建集群目录：
+
+```bash
+mkdir -p /data/grafana/panels/projects/<项目>/clusters/<集群>
+```
+
+写 `cluster.env`（七行：看板标题括号中的显示名称、文件夹 UID、两张看板的 UID、数据源名称与 UID、Prometheus 容器名）：
+
+```bash
+printf 'DISPLAY_NAME=<集群>\nFOLDER_UID=folder-<集群>\nBOARD_UID_P=<项目>-prefill-<集群>\nBOARD_UID_D=<项目>-decode-<集群>\nDATASOURCE_NAME=<项目>-prometheus-<集群>\nDATASOURCE_UID=<项目>-prometheus-<集群>\nPROMETHEUS_CONTAINER=<项目>-prometheus-<集群>\n' > /data/grafana/panels/projects/<项目>/clusters/<集群>/cluster.env
+```
+
+没有输出。
+
+**回退。** 删除集群目录：
+
+```bash
+rm -rf /data/grafana/panels/projects/<项目>/clusters/<集群>
+```
+
+### 第 6 步：写 `inventory.json`（宿主机）
+
+**做什么。** 以 `<底本集群>` 的清单为底本，改成新集群的 P、D 地址列表、Mooncake master 地址等。各字段的含义见发布目录中的说明 `/data/grafana/panels/releases/<项目>/v1.2/README.md` 的「附录 A：清单字段」。
+
+复制底本：
+
+```bash
+cp /data/grafana/panels/projects/<项目>/clusters/<底本集群>/inventory.json /data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json
+```
+
+编辑：
+
+```bash
+vi /data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json
+```
+
+把 `prefill.api_servers`、`decode.api_servers` 改为新集群各实例 API server 的「地址:端口」，例如 `"10.1.2.11:9000"`；`mooncake_master.address` 改为新集群 Mooncake master 的地址；实例的进程数与底本不同时改 `procs_per_instance`。
+
+**回退。** 同第 5 步的回退。
+
+### 第 7 步：在 `compose.yaml` 中加服务（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<项目>/compose.yaml
+```
+
+在顶层 `volumes:` 一行之前（`services:` 下最后一个服务之后）加入以下六行，缩进与其他服务相同：
+
+```yaml
+  prometheus-<集群>:
+    <<: *prometheus
+    container_name: <项目>-prometheus-<集群>
+    ports: ["<端口>:9090"]
+    volumes:
+      - ./clusters/<集群>/prometheus:/etc/prometheus:ro
+      - <项目>-prometheus-data-<集群>:/prometheus
+```
+
+在顶层 `volumes:` 下最后一行之后加入一行：
+
+```yaml
+  <项目>-prometheus-data-<集群>: {name: <项目>-prometheus-data-<集群>}
+```
+
+**回退。** 恢复 `compose.yaml`：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-add-<集群>/compose.yaml /data/grafana/panels/projects/<项目>/compose.yaml
+```
+
+### 第 8 步：启动前核对（宿主机）
+
+**做什么。** 检查脚本核对：`cluster.env` 已填全，文件夹已在 Grafana 中，看板 UID、数据源和容器名与已有的不重复；`inventory.json` 能按当前版本生成抓取配置；`compose.yaml` 中服务的容器名、端口（在端口段中、为基址加 2、未被占用）、挂载和数据卷正确。
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1-new <项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`。不通过时按提示改正第 5–7 步的文件，再执行本命令。
+
+**回退。** 只读，无需回退。
+
+### 第 9 步：生成抓取配置和看板（宿主机）
+
+**做什么。** 生成新集群的 `prometheus.yml` 和两张看板；项目的两个预置文件随之加入新集群的提供者和数据源。
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目> --cluster <集群>
+```
+
+每个文件一行：新集群的三个文件为「新建」，`grafana/dashboards.yaml`、`grafana/datasources.yaml` 为「改动」，其他集群的文件不出现。最后一行「下一步」中的 `kill -s SIGHUP` 对新集群不需要执行：容器在第 10 步才启动，启动时即读取配置。
+
+**回退。** 执行本节末尾「整节回退」。
+
+### 第 10 步：启动 Prometheus（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<项目>/compose.yaml up -d prometheus-<集群>
+```
+
+输出数据卷和容器的 `Created`、`Started`。其他容器不变。
+
+**回退。** 执行本节末尾「整节回退」。
+
+### 第 11 步：Grafana 重新读取预置文件（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+最后一行应为 `RESULT: OK`。之后看板和数据源出现在 Grafana 中。
+
+**回退。** 执行本节末尾「整节回退」。
+
+### 第 12 步：核对（宿主机）
+
+**做什么。** 检查脚本核对：生成文件与发布目录一致；两张看板为预置看板，在文件夹 `folder-<集群>` 中；数据源为预置；Prometheus 由 compose 管理、已加载配置，并列出抓取目标数和在线数。Prometheus 刚启动的几秒内抓取目标数可能为 0；在线数取决于集群是否在服务。两者都不判为不通过。
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1 <项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+### 整节回退（宿主机）
+
+第 9 步以后需要回退时，依次执行。
+
+删除新集群的容器：
+
+```bash
+docker compose -f /data/grafana/panels/projects/<项目>/compose.yaml rm -sf prometheus-<集群>
+```
+
+恢复 `compose.yaml`：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-add-<集群>/compose.yaml /data/grafana/panels/projects/<项目>/compose.yaml
+```
+
+把集群目录移到备份目录：
+
+```bash
+mv /data/grafana/panels/projects/<项目>/clusters/<集群> /data/grafana/panels/backup/panel1-add-<集群>/cluster
+```
+
+重新生成项目的两个预置文件（该集群的数据源移到 `deleteDatasources` 下）：
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目>
+```
+
+Grafana 重新读取预置文件，看板和数据源随之删除：
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+删除数据卷：
+
+```bash
+docker volume rm <项目>-prometheus-data-<集群>
+```
+
+最后按第 4 步的回退恢复 `folders.yaml`、删除文件夹。
+
+---
+
+## 第 3 节　面板一：修改抓取目标
+
+集群的机器或端口变化时，改该集群的 `inventory.json`。只影响这一个集群。
+
+glm53-1 在旧面板二卸载之前不适用本节：它的 Prometheus 仍读取整理前目录 `/data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus/` 中的抓取配置（其中有旧面板二的告警标记段），不读项目目录中生成的文件。
+
+### 第 1 步：建备份目录，备份清单（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 机器清单 | 监控机（宿主机） | `/data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json` | 修改 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel1-inventory-<集群>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json /data/grafana/panels/backup/panel1-inventory-<集群>/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：修改清单（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json
+```
+
+字段含义见 `/data/grafana/panels/releases/<项目>/<当前版本>/README.md` 的「附录 A：清单字段」；当前版本即项目 `.env` 中的 `PANEL1_VERSION`。
+
+**回退。** 恢复清单：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-inventory-<集群>/inventory.json /data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json
+```
+
+### 第 3 步：查看差异（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目> --cluster <集群> --check
+```
+
+只有 `prometheus.yml` 一行为「将改动」，并附差异；最后一行为 `RESULT: 将有 1 个文件变化…`。出现其他文件或报错时，回到第 2 步改正。
+
+**回退。** 只读，无需回退。
+
+### 第 4 步：生成抓取配置（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目> --cluster <集群>
+```
+
+`prometheus.yml` 一行为「改动」。
+
+**回退。** 执行第 2 步的回退后，再执行本步和第 5 步。
+
+### 第 5 步：Prometheus 重新读取配置（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<项目>/compose.yaml kill -s SIGHUP prometheus-<集群>
+```
+
+输出该容器的 `Killed`（只发送信号，容器继续运行）。
+
+**回退。** 同第 4 步的回退。
+
+### 第 6 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1 <项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 4 节　面板一：看板版本升级
+
+把一个项目的全部集群换成面板一的新版本。先升级 `vllm-test-panel1`，确认后再升级 `vllm-panel1`。
+
+旧面板二卸载之前，glm53-1 的 Prometheus 读取整理前目录中的抓取配置：新版本对抓取配置的改动不会作用于 glm53-1，看板的改动照常生效。
+
+### 第 1 步：放置部署包（宿主机）
+
+| 文件 | 机器 | 完整路径 |
+|---|---|---|
+| 面板一新版本部署包 | 监控机（宿主机） | `/data/grafana/panels/offline/vllm-pd-grafana-panel1-<版本>.tar.gz` |
+| 部署包的校验文件 | 监控机（宿主机） | `/data/grafana/panels/offline/vllm-pd-grafana-panel1-<版本>.tar.gz.sha256` |
+
+`offline/` 目录已存在。建备份目录：
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel1-upgrade-<项目>-<版本>
+```
+
+按现场惯例拷入两个文件后，进入 `offline/`：
+
+```bash
+cd /data/grafana/panels/offline
+```
+
+核对部署包：
+
+```bash
+sha256sum -c vllm-pd-grafana-panel1-<版本>.tar.gz.sha256
+```
+
+输出 `vllm-pd-grafana-panel1-<版本>.tar.gz: OK`。
+
+**回退。** 删除两个文件和备份目录：
+
+```bash
+rm /data/grafana/panels/offline/vllm-pd-grafana-panel1-<版本>.tar.gz /data/grafana/panels/offline/vllm-pd-grafana-panel1-<版本>.tar.gz.sha256
+```
+
+```bash
+rm -rf /data/grafana/panels/backup/panel1-upgrade-<项目>-<版本>
+```
+
+### 第 2 步：解到发布目录（宿主机）
+
+建发布目录：
+
+```bash
+mkdir -p /data/grafana/panels/releases/<项目>/<版本>
+```
+
+解开（去掉包中的顶层目录）：
+
+```bash
+tar -xzf /data/grafana/panels/offline/vllm-pd-grafana-panel1-<版本>.tar.gz -C /data/grafana/panels/releases/<项目>/<版本> --strip-components 1
+```
+
+没有输出。
+
+**回退。** 删除发布目录：
+
+```bash
+rm -rf /data/grafana/panels/releases/<项目>/<版本>
+```
+
+### 第 3 步：改版本（宿主机）
+
+备份 `.env`：
+
+```bash
+cp -p /data/grafana/panels/projects/<项目>/.env /data/grafana/panels/backup/panel1-upgrade-<项目>-<版本>/
+```
+
+改版本：
+
+```bash
+sed -i 's/^PANEL1_VERSION=.*/PANEL1_VERSION=<版本>/' /data/grafana/panels/projects/<项目>/.env
+```
+
+**回退。** 恢复 `.env`：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-upgrade-<项目>-<版本>/.env /data/grafana/panels/projects/<项目>/.env
+```
+
+### 第 4 步：查看差异（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目> --check
+```
+
+各文件一行「将改动」或「未变」，并附差异；「版本与 .env 不一致的集群」列出本项目全部集群（尚未生成新版本），最后一行为 `RESULT: 将有 N 个文件变化…`。报「发布目录中没有…」时，回到第 2 步核对解开的位置。
+
+**回退。** 只读，无需回退。
+
+### 第 5 步：生成（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目>
+```
+
+每个文件一行；最后一行列出下一步要执行的命令，即第 6、7 步。
+
+**回退。** 执行第 3 步的回退后，再执行本步和第 6、7 步。
+
+### 第 6 步：Prometheus 重新读取配置（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<项目>/compose.yaml kill -s SIGHUP
+```
+
+输出本项目各容器的 `Killed`（只发送信号，容器继续运行）。
+
+**回退。** 同第 5 步的回退。
+
+### 第 7 步：Grafana 重新读取预置文件（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+最后一行应为 `RESULT: OK`。看板文件的改动约 10 秒内生效。
+
+**回退。** 同第 5 步的回退。
+
+### 第 8 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1 <项目>
+```
+
+最后一行应为 `RESULT: OK`，第一行写明「按面板一 <版本> 生成」。
+
+**回退。** 只读，无需回退。旧版本的发布目录保留，回退时使用。
+
+---
+
+## 第 5 节　面板一：删除集群
+
+删除一个集群的 Prometheus、两张看板和数据源。Prometheus 的历史数据在数据卷中，第 9 步确认不再需要后才删除。
+
+### 第 1 步：建备份目录（宿主机）
+
+| 文件或目录 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 项目的容器定义 | 监控机（宿主机） | `/data/grafana/panels/projects/<项目>/compose.yaml` | 删一个服务和一个数据卷 |
+| 集群目录 | 监控机（宿主机） | `/data/grafana/panels/projects/<项目>/clusters/<集群>/` | 移到备份目录 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel1-remove-<集群>
+```
+
+**回退。** 删除备份目录：
+
+```bash
+rm -rf /data/grafana/panels/backup/panel1-remove-<集群>
+```
+
+### 第 2 步：备份 `compose.yaml`，记下数据卷名（宿主机）
+
+```bash
+cp -p /data/grafana/panels/projects/<项目>/compose.yaml /data/grafana/panels/backup/panel1-remove-<集群>/
+```
+
+查看该集群的服务，记下挂载到 `/prometheus` 的数据卷名（第 9 步用）：
+
+```bash
+grep -A 6 'prometheus-<集群>:' /data/grafana/panels/projects/<项目>/compose.yaml
+```
+
+**回退。** 无需回退。
+
+### 第 3 步：删除容器（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<项目>/compose.yaml rm -sf prometheus-<集群>
+```
+
+输出该容器的 `Stopped`、`Removed`。数据卷保留。
+
+**回退。**
+
+```bash
+docker compose -f /data/grafana/panels/projects/<项目>/compose.yaml up -d prometheus-<集群>
+```
+
+### 第 4 步：从 `compose.yaml` 中删除服务（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<项目>/compose.yaml
+```
+
+删除 `services:` 下 `prometheus-<集群>:` 一行及其下属的各行（到下一个服务之前），以及顶层 `volumes:` 下第 2 步记下的数据卷一行。
+
+**回退。** 恢复 `compose.yaml`：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-remove-<集群>/compose.yaml /data/grafana/panels/projects/<项目>/compose.yaml
+```
+
+### 第 5 步：把集群目录移到备份目录（宿主机）
+
+```bash
+mv /data/grafana/panels/projects/<项目>/clusters/<集群> /data/grafana/panels/backup/panel1-remove-<集群>/cluster
+```
+
+**回退。**
+
+```bash
+mv /data/grafana/panels/backup/panel1-remove-<集群>/cluster /data/grafana/panels/projects/<项目>/clusters/<集群>
+```
+
+### 第 6 步：重新生成项目的预置文件（宿主机）
+
+**做什么。** 项目的两个预置文件按剩下的集群重写：该集群的看板提供者删除，数据源移到 `deleteDatasources` 下。
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目>
+```
+
+`grafana/dashboards.yaml`、`grafana/datasources.yaml` 两行为「改动」，其他文件为「未变」。
+
+**回退。** 先执行第 5、4 步的回退，再执行本步和第 7 步，然后执行第 3 步的回退。
+
+### 第 7 步：Grafana 重新读取预置文件（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+最后一行应为 `RESULT: OK`。该集群的两张看板和数据源随之删除。
+
+**回退。** 同第 6 步的回退。
+
+### 第 8 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1-removed <项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`。回退后的核对改用 `panels_check.py panel1 <项目> <集群>`。
+
+**回退。** 只读，无需回退。
+
+### 第 9 步：删除数据卷和文件夹（宿主机，可选）
+
+确认不再需要该集群的历史数据后，删除第 2 步记下的数据卷。删除后无法恢复：
+
+```bash
+docker volume rm <数据卷名>
+```
+
+该集群的文件夹已为空，按第 13 节删除。
+
+**回退。** 数据卷删除后无法回退。
+
+---
+
+## 第 6 节　面板二：增加集群
+
+面板二的部署材料按集群提供，在集群各机器上安装诊断补丁和采集进程，在监控机上把集群装入面板二项目。目前有以下两份：
+
+| 集群 | 面板二项目 | 操作单 |
+|---|---|---|
+| test-glm53 | `vllm-test-panel2` | ServingBench 仓库 `panel2-v4/v4.2/site/test-glm53_面板二部署操作单.zh-CN.md`，第 1–17 步 |
+| glm53-0、glm53-1、glm53-2 | `vllm-panel2` | 《glm53-0、glm53-1、glm53-2 面板二上线操作单》 |
+
+其他集群加面板二目前没有通用材料：部署材料中的项目文件按集群写好了名称和端口，需要另做该集群的材料。
+
+---
+
+## 第 7 节　面板二：删除集群
+
+删除面板二项目中一个集群的 ClickHouse、建表任务、入库进程、看板和数据源。ClickHouse 的数据目录 `/data/<面板二项目>-clickhouse-<集群>/` 保留，第 10 步确认不再需要后才删除。集群各机器上的诊断补丁和采集进程不在本节范围。
+
+项目中有多个集群时，各步只删本集群的容器、看板提供者、数据源、集群目录和数据目录，其他集群的条目和容器不动。本节按面板二 v4.2.1 的文件结构写出，部署工具对多集群项目的处理随 v4.2.2 核对。
+
+### 第 1 步：建备份目录（宿主机）
+
+| 文件或目录 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 项目的容器定义 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/compose.yaml` | 删该集群的四项 |
+| 看板提供者 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/grafana/dashboards.yaml` | 删该集群的一项 |
+| 数据源 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/grafana/datasources.yaml` | 该集群的数据源改为删除 |
+| 集群目录 | 监控机（宿主机） | `/data/grafana/panels/projects/<面板二项目>/clusters/<集群>/` | 移到备份目录 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel2-remove-<集群>/grafana
+```
+
+**回退。** 删除备份目录：
+
+```bash
+rm -rf /data/grafana/panels/backup/panel2-remove-<集群>
+```
+
+### 第 2 步：备份三个文件（宿主机）
+
+```bash
+cp -p /data/grafana/panels/projects/<面板二项目>/compose.yaml /data/grafana/panels/backup/panel2-remove-<集群>/
+```
+
+```bash
+cp -p /data/grafana/panels/projects/<面板二项目>/grafana/dashboards.yaml /data/grafana/panels/projects/<面板二项目>/grafana/datasources.yaml /data/grafana/panels/backup/panel2-remove-<集群>/grafana/
+```
+
+**回退。** 无需回退。
+
+### 第 3 步：删除容器（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml rm -sf clickhouse-<集群> init-<集群> ingest-<集群>
+```
+
+输出各容器的 `Stopped`、`Removed`。数据目录保留。
+
+**回退。**
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml up -d
+```
+
+### 第 4 步：从 `compose.yaml` 中删除该集群（宿主机）
+
+项目中只有这一个集群时，把 `compose.yaml` 移到备份目录（备份目录中已有同名副本，这里改名保存）：
+
+```bash
+mv /data/grafana/panels/projects/<面板二项目>/compose.yaml /data/grafana/panels/backup/panel2-remove-<集群>/compose.yaml.removed
+```
+
+项目中还有其他集群时，改为编辑：
+
+```bash
+vi /data/grafana/panels/projects/<面板二项目>/compose.yaml
+```
+
+删除 `services:` 下 `clickhouse-<集群>`、`init-<集群>`、`ingest-<集群>`、`board-<集群>` 四项，每项从服务名一行到下一个服务之前。
+
+**回退。** 恢复 `compose.yaml`：
+
+```bash
+cp -p /data/grafana/panels/backup/panel2-remove-<集群>/compose.yaml /data/grafana/panels/projects/<面板二项目>/compose.yaml
+```
+
+### 第 5 步：删除看板提供者（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<面板二项目>/grafana/dashboards.yaml
+```
+
+删除 `providers:` 下名为 `<面板二项目>-<集群>` 的一项（从 `- name:` 一行到 `path:` 一行）。删除后没有其他项时，`providers:` 一行改为 `providers: []`。
+
+**回退。** 恢复两个预置文件（第 6 步同此）：
+
+```bash
+cp -p /data/grafana/panels/backup/panel2-remove-<集群>/grafana/dashboards.yaml /data/grafana/panels/backup/panel2-remove-<集群>/grafana/datasources.yaml /data/grafana/panels/projects/<面板二项目>/grafana/
+```
+
+### 第 6 步：数据源改为删除（宿主机）
+
+**做什么。** 只从文件中删去数据源，Grafana 不会删除它；要写进 `deleteDatasources`。
+
+```bash
+vi /data/grafana/panels/projects/<面板二项目>/grafana/datasources.yaml
+```
+
+删除 `datasources:` 下名为 `<面板二项目>-clickhouse-<集群>` 的一项，其他集群的数据源不动；删除后没有其他项时，`datasources:` 一行改为 `datasources: []`。文件中是 `deleteDatasources: []` 一行时，把它改为以下三行；`deleteDatasources:` 下已有条目时，在已有条目之后追加后两行：
+
+```yaml
+deleteDatasources:
+  - name: <面板二项目>-clickhouse-<集群>
+    orgId: 1
+```
+
+文件的属主和权限保持 `root:root`、640。
+
+**回退。** 同第 5 步的回退。
+
+### 第 7 步：把集群目录移到备份目录（宿主机）
+
+```bash
+mv /data/grafana/panels/projects/<面板二项目>/clusters/<集群> /data/grafana/panels/backup/panel2-remove-<集群>/cluster
+```
+
+**回退。**
+
+```bash
+mv /data/grafana/panels/backup/panel2-remove-<集群>/cluster /data/grafana/panels/projects/<面板二项目>/clusters/<集群>
+```
+
+### 第 8 步：Grafana 重新读取预置文件（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+最后一行应为 `RESULT: OK`。该集群的看板和数据源随之删除。
+
+**回退。** 依次执行第 7、5、4 步的回退，再执行本步，然后执行第 3 步的回退。回退后核对看板：
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py boards /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/boards
+```
+
+### 第 9 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-removed <面板二项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+### 第 10 步：删除数据目录（宿主机，可选）
+
+确认不再需要该集群的请求数据后删除。删除后无法恢复：
+
+```bash
+rm -rf /data/<面板二项目>-clickhouse-<集群>
+```
+
+**回退。** 删除后无法回退。
+
+---
+
+## 第 8 节　自定义看板：新建看板目录
+
+为一组新的自定义看板（例如其他组件的看板）建看板目录，放在项目 `other-panel1` 中，看板显示在一个新的顶层文件夹里。只在已有目录中加看板时，见第 9 节。
+
+### 第 1 步：放置看板文件（宿主机）
+
+**做什么。** 看板文件是 Grafana 看板的 JSON 定义，文件中的 `uid` 不能与其他看板重复，`title` 为看板标题。
+
+| 文件 | 机器 | 完整路径 |
+|---|---|---|
+| 看板文件（一个或多个） | 监控机（宿主机） | `/data/grafana/panels/projects/other-panel1/<目录名>/<看板文件>` |
+
+建看板目录和备份目录：
+
+```bash
+mkdir -p /data/grafana/panels/projects/other-panel1/<目录名>
+```
+
+```bash
+mkdir -p /data/grafana/panels/backup/custom-add-<目录名>
+```
+
+按现场惯例把看板文件拷入看板目录。目录中只放看板文件：每个 `.json` 文件都会被 Grafana 当作一张看板。
+
+**回退。** 把看板目录移到备份目录：
+
+```bash
+mv /data/grafana/panels/projects/other-panel1/<目录名> /data/grafana/panels/backup/custom-add-<目录名>/boards
+```
+
+### 第 2 步：备份要修改的文件（宿主机）
+
+```bash
+cp -p /data/grafana/panels/grafana/folders.yaml /data/grafana/panels/projects/other-panel1/grafana/dashboards.yaml /data/grafana/panels/backup/custom-add-<目录名>/
+```
+
+**回退。** 无需回退。
+
+### 第 3 步：加文件夹（宿主机）
+
+```bash
+echo '  - {uid: <文件夹 UID>, title: <文件夹名称>}' >> /data/grafana/panels/grafana/folders.yaml
+```
+
+```bash
+python3 /data/grafana/panels/tools/grafana_folders.py
+```
+
+最后一行应为 `RESULT: OK`，其中一行为「已建立：<文件夹名称>（<文件夹 UID>）」。
+
+**回退。** 恢复 `folders.yaml`，再按第 13 节第 4 步在网页上删除这个文件夹：
+
+```bash
+cp -p /data/grafana/panels/backup/custom-add-<目录名>/folders.yaml /data/grafana/panels/grafana/folders.yaml
+```
+
+### 第 4 步：加看板提供者（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/other-panel1/grafana/dashboards.yaml
+```
+
+在 `providers:` 下最后一项之后加入以下九行（文件中为 `providers: []` 时，先改为 `providers:`）：
+
+```yaml
+  - name: other-panel1-<目录名>
+    type: file
+    folder: "<文件夹名称>"
+    folderUid: "<文件夹 UID>"
+    allowUiUpdates: false
+    updateIntervalSeconds: 10
+    options:
+      path: /data/grafana/panels/projects/other-panel1/<目录名>
+```
+
+**回退。** 恢复提供者文件：
+
+```bash
+cp -p /data/grafana/panels/backup/custom-add-<目录名>/dashboards.yaml /data/grafana/panels/projects/other-panel1/grafana/dashboards.yaml
+```
+
+### 第 5 步：Grafana 重新读取看板提供者（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py --only dashboards
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 执行第 4 步的回退后，再执行本步；看板随之删除。
+
+### 第 6 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py boards /data/grafana/panels/projects/other-panel1/<目录名>
+```
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py folders
+```
+
+两条命令的最后一行都应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+看板用到的数据源加在 `projects/other-panel1/grafana/datasources.yaml` 中，步骤见 `pypto-test看板/pypto-test看板修改说明.zh-CN.md` 第 6 节。
+
+---
+
+## 第 9 节　自定义看板：增加或修改看板
+
+在已有的看板目录中放入新的看板文件，或修改已有的看板文件。以下以项目 `other-panel1` 的看板目录为例；pypto-test 看板的目录 `/data/grafana/pypto-test` 是指向 `projects/other-panel1/pypto-test` 的链接，经链接操作效果相同，在网页上编辑后导出的方法见 `pypto-test看板/pypto-test看板修改说明.zh-CN.md` 第 3 节。
+
+### 第 1 步：放置看板文件，备份原文件（宿主机）
+
+| 文件 | 机器 | 完整路径 |
+|---|---|---|
+| 新的或修改后的看板文件 | 监控机（宿主机） | `/data/grafana/panels/projects/other-panel1/<目录名>/<看板文件>` |
+
+建备份目录：
+
+```bash
+mkdir -p /data/grafana/panels/backup/custom-<目录名>
+```
+
+修改已有的看板时，先备份原文件：
+
+```bash
+cp -p /data/grafana/panels/projects/other-panel1/<目录名>/<看板文件> /data/grafana/panels/backup/custom-<目录名>/<看板文件>.$(date +%Y%m%d-%H%M%S)
+```
+
+然后按现场惯例把新的看板文件拷入看板目录（覆盖同名文件），或用 `vi` 直接修改。修改已有看板时不要改文件中的 `uid`。
+
+**回退。** 新增的看板：把文件移到备份目录（看板约 15 秒内删除）：
+
+```bash
+mv /data/grafana/panels/projects/other-panel1/<目录名>/<看板文件> /data/grafana/panels/backup/custom-<目录名>/
+```
+
+修改的看板：把备份复制回来：
+
+```bash
+cp -p /data/grafana/panels/backup/custom-<目录名>/<看板文件>.<日期时间> /data/grafana/panels/projects/other-panel1/<目录名>/<看板文件>
+```
+
+### 第 2 步：核对（宿主机）
+
+**做什么。** Grafana 约 10 秒后读取文件。检查脚本核对文件是合法的 JSON、UID 不重复，看板为预置、在提供者的文件夹中、标题与文件一致；Grafana 尚未读取时最多重查 30 秒。
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py boards /data/grafana/panels/projects/other-panel1/<目录名>
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 10 节　自定义看板：删除看板
+
+从看板目录中删除一张看板。目录中只剩这一张时同样适用，看板约 15 秒内删除；要连同目录和文件夹一起删除时，见第 11 节。
+
+### 第 1 步：建备份目录（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 看板文件 | 监控机（宿主机） | `/data/grafana/panels/projects/other-panel1/<目录名>/<看板文件>` | 移到备份目录 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/custom-<目录名>
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：把看板文件移到备份目录（宿主机）
+
+```bash
+mv /data/grafana/panels/projects/other-panel1/<目录名>/<看板文件> /data/grafana/panels/backup/custom-<目录名>/
+```
+
+**回退。** 把文件移回，约 15 秒内看板以原 UID 重新出现：
+
+```bash
+mv /data/grafana/panels/backup/custom-<目录名>/<看板文件> /data/grafana/panels/projects/other-panel1/<目录名>/
+```
+
+### 第 3 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py board-removed <看板 UID>
+```
+
+最后一行应为 `RESULT: OK`。回退后的核对改用第 9 节第 2 步的命令。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 11 节　自定义看板：删除看板目录
+
+删除一个看板目录中的全部看板和它的看板提供者，看板目录移到备份目录。文件夹为空后按第 13 节删除。
+
+### 第 1 步：建备份目录，备份提供者文件（宿主机）
+
+| 文件或目录 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 看板提供者 | 监控机（宿主机） | `/data/grafana/panels/projects/other-panel1/grafana/dashboards.yaml` | 删一项 |
+| 看板目录 | 监控机（宿主机） | `/data/grafana/panels/projects/other-panel1/<目录名>/` | 移到备份目录 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/custom-remove-<目录名>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/other-panel1/grafana/dashboards.yaml /data/grafana/panels/backup/custom-remove-<目录名>/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：删除看板提供者（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/other-panel1/grafana/dashboards.yaml
+```
+
+删除名为 `other-panel1-<目录名>` 的一项（从 `- name:` 一行到 `path:` 一行）。删除后没有其他项时，`providers:` 一行改为 `providers: []`。
+
+**回退。** 恢复提供者文件：
+
+```bash
+cp -p /data/grafana/panels/backup/custom-remove-<目录名>/dashboards.yaml /data/grafana/panels/projects/other-panel1/grafana/dashboards.yaml
+```
+
+### 第 3 步：Grafana 重新读取看板提供者（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py --only dashboards
+```
+
+最后一行应为 `RESULT: OK`。该目录中的看板随之删除，文件夹保留。
+
+**回退。** 执行第 4、2 步的回退后，再执行本步。
+
+### 第 4 步：把看板目录移到备份目录（宿主机）
+
+```bash
+mv /data/grafana/panels/projects/other-panel1/<目录名> /data/grafana/panels/backup/custom-remove-<目录名>/boards
+```
+
+**回退。**
+
+```bash
+mv /data/grafana/panels/backup/custom-remove-<目录名>/boards /data/grafana/panels/projects/other-panel1/<目录名>
+```
+
+### 第 5 步：核对（宿主机）
+
+对目录中原有的每一张看板执行一次（看板 UID 见备份目录 `boards/` 中各文件的 `uid`）：
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py board-removed <看板 UID>
+```
+
+最后一行应为 `RESULT: OK`。回退后的核对改用第 9 节第 2 步的命令。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 12 节　文件夹：增加、改名或移动
+
+全部文件夹写在 `grafana/folders.yaml` 中，由 `grafana_folders.py` 按文件建立文件夹、改正名称和上级。看板所在文件夹的 UID 不变，看板的网址不变。
+
+### 第 1 步：备份文件夹布局（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 文件夹布局 | 监控机（宿主机） | `/data/grafana/panels/grafana/folders.yaml` | 修改 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/folders
+```
+
+```bash
+cp -p /data/grafana/panels/grafana/folders.yaml /data/grafana/panels/backup/folders/folders.yaml.$(date +%Y%m%d-%H%M%S)
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：修改文件夹布局（宿主机）
+
+```bash
+vi /data/grafana/panels/grafana/folders.yaml
+```
+
+每个文件夹一行：`  - {uid: <文件夹 UID>, title: <文件夹名称>}`，下级文件夹加 `, parent: <上级的 UID>`。
+
+- 增加：加一行，UID 不与已有的重复；下级文件夹的上级须已在文件中。
+- 改名：只改该行的 `title`，不改 `uid`。
+- 移动：只改该行的 `parent`（删去 `parent` 即移到顶层），不改 `uid`。
+
+**回退。** 把备份复制回来，再执行第 3 步（Grafana 中的名称和上级随之改回；新增的文件夹不会删除，按第 13 节删除）：
+
+```bash
+cp -p /data/grafana/panels/backup/folders/folders.yaml.<日期时间> /data/grafana/panels/grafana/folders.yaml
+```
+
+### 第 3 步：执行文件夹布局（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_folders.py
+```
+
+每个文件夹一行「已存在」「已建立」「已改名」或「已移动」，最后一行应为 `RESULT: OK`。
+
+**回退。** 同第 2 步的回退。
+
+### 第 4 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py folders
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 13 节　文件夹：删除
+
+`grafana_folders.py` 不删除文件夹，删除在 Grafana 网页上进行。只能删除空文件夹：其中有看板时，先按第 5、7、10 或 11 节删除看板。
+
+### 第 1 步：备份文件夹布局（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 文件夹布局 | 监控机（宿主机） | `/data/grafana/panels/grafana/folders.yaml` | 删一行 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/folders
+```
+
+```bash
+cp -p /data/grafana/panels/grafana/folders.yaml /data/grafana/panels/backup/folders/folders.yaml.$(date +%Y%m%d-%H%M%S)
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：核对文件夹为空（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py folder-empty <文件夹 UID>
+```
+
+最后一行应为 `RESULT: OK`。不通过时按提示先删除其中的看板或下级文件夹，或去掉引用。
+
+**回退。** 只读，无需回退。
+
+### 第 3 步：从文件夹布局中删除（宿主机）
+
+```bash
+vi /data/grafana/panels/grafana/folders.yaml
+```
+
+删除 `uid: <文件夹 UID>` 一行。
+
+**回退。** 把备份复制回来：
+
+```bash
+cp -p /data/grafana/panels/backup/folders/folders.yaml.<日期时间> /data/grafana/panels/grafana/folders.yaml
+```
+
+### 第 4 步：在网页上删除文件夹（Grafana 网页）
+
+以管理员账号登录 `http://<监控机地址>:3000`，在 Dashboards 页面打开该文件夹，选择右上角的 Folder actions → Delete this folder，在确认框中输入 `Delete`，再点击 Delete。
+
+**回退。** 执行第 3 步的回退后，执行：
+
+```bash
+python3 /data/grafana/panels/tools/grafana_folders.py
+```
+
+文件夹以原 UID 重新建立。
+
+### 第 5 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py folders
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 14 节　面板一：glm53-1 的 Prometheus 改为读取项目目录
+
+整理后 glm53-1 的 Prometheus 仍挂载整理前目录 `/data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus/`，因为旧面板二的告警标记段写在这份 `prometheus.yml` 中；项目目录中由 `panel1_render.py` 生成的文件没有被读取，第 3、4 节对 glm53-1 的抓取配置不生效。本节把项目目录中的文件补上标记段，再让容器改为挂载项目目录。
+
+**对服务的影响。** 第 6 步重建 glm53-1 的 Prometheus 容器：数据卷不变，历史数据保留；容器停止到重新就绪约 10 秒（实验室实测 10.4 秒），期间 glm53-1 没有抓取，面板一两张看板上留一段空白，旧面板二的告警规则在容器就绪后重新计算。其他集群不受影响。
+
+**改挂之后。** 旧面板二的工具（更新、卸载）仍改写整理前目录中的文件，改写不再生效。旧面板二的更新放在本节之前做；本节之后旧面板二的工具改写了整理前目录中的文件（包括卸载时去掉标记段），按第 2、3 步把它再复制到项目目录并生成，然后执行第 3 节第 5 步的 `kill -s SIGHUP`。
+
+### 第 1 步：建备份目录，备份两个文件（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 项目的容器定义 | 监控机（宿主机） | `/data/grafana/panels/projects/vllm-panel1/compose.yaml` | 改 glm53-1 的挂载 |
+| glm53-1 的抓取配置 | 监控机（宿主机） | `/data/grafana/panels/projects/vllm-panel1/clusters/glm53-1/prometheus/prometheus.yml` | 补上面板二标记段 |
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel1-mount-glm53-1
+```
+
+```bash
+cp -p /data/grafana/panels/projects/vllm-panel1/compose.yaml /data/grafana/panels/projects/vllm-panel1/clusters/glm53-1/prometheus/prometheus.yml /data/grafana/panels/backup/panel1-mount-glm53-1/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：把运行中读取的抓取配置复制到项目目录（宿主机）
+
+```bash
+cp /data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus/prometheus.yml /data/grafana/panels/projects/vllm-panel1/clusters/glm53-1/prometheus/prometheus.yml
+```
+
+**回退。** 恢复项目目录中的文件：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-mount-glm53-1/prometheus.yml /data/grafana/panels/projects/vllm-panel1/clusters/glm53-1/prometheus/prometheus.yml
+```
+
+### 第 3 步：重新生成，保留标记段（宿主机）
+
+**做什么。** `panel1_render.py` 按清单重新生成抓取配置，文件中原有的面板二标记段原样保留。
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py vllm-panel1 --cluster glm53-1
+```
+
+`clusters/glm53-1/prometheus/prometheus.yml` 一行为「改动」，其他文件为「未变」。
+
+**回退。** 同第 2 步的回退。
+
+### 第 4 步：改挂载前核对（宿主机）
+
+**做什么。** 检查脚本核对：项目目录中的文件与按清单生成的结果一致；运行中的容器读取的文件与项目目录中的文件有相同的面板二标记段；标记段引用的告警规则已由 Prometheus 加载。
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1-mount vllm-panel1 glm53-1
+```
+
+最后一行应为 `RESULT: OK`，第二行写明「运行中的容器读取整理前目录」。
+
+**回退。** 只读，无需回退。
+
+### 第 5 步：改 `compose.yaml` 中的挂载（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/vllm-panel1/compose.yaml
+```
+
+在 `prometheus-glm53-1:` 一项中，把挂载 `- /data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus:/etc/prometheus:ro` 改为：
+
+```yaml
+      - ./clusters/glm53-1/prometheus:/etc/prometheus:ro
+```
+
+并删除该项上方说明 glm53-1 继续挂载原目录的注释行。
+
+**回退。** 恢复 `compose.yaml`：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-mount-glm53-1/compose.yaml /data/grafana/panels/projects/vllm-panel1/compose.yaml
+```
+
+### 第 6 步：重建容器（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/vllm-panel1/compose.yaml up -d prometheus-glm53-1
+```
+
+输出该容器的 `Recreate`、`Recreated`、`Starting`、`Started`。其他容器不变。
+
+**回退。** 执行第 5 步的回退后，再执行本步的命令（再中断约 10 秒）。
+
+### 第 7 步：核对（宿主机）
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1-mount vllm-panel1 glm53-1
+```
+
+最后一行应为 `RESULT: OK`，第二行写明「运行中的容器读取项目目录」。
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1 vllm-panel1 glm53-1
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
