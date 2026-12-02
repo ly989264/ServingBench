@@ -15,9 +15,11 @@
   另报告容器中旧面板二补丁的迹象（p2d 补丁已装、Mooncake 为更早的替换库），只作提示，不改变判定。
 
 --image <镜像>：核对一个镜像，例如由旧容器备份得到的镜像。用该镜像起一个一次性容器，只运行上述检查：
-  docker run --rm -i --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges
-  --log-driver none --entrypoint python3 <镜像> -I -S -B -
-  不启动 vLLM，不挂载目录，不映射设备，不联网；检查结束后容器即删除。镜像要已在本机。
+  docker run --rm -i --pull never --network none --read-only --memory 1g --cap-drop ALL
+  --security-opt no-new-privileges --log-driver none --name panel2-patch-precheck-<进程号>-<序号>
+  --entrypoint python3 <镜像> -I -S -B -
+  --entrypoint 覆盖镜像自带的入口和 CMD，不启动 vLLM；不挂载目录（包括 /data），不映射设备（包括 NPU），
+  不用 --privileged，不联网；检查结束后容器即删除，脚本再核对这些容器确已删除。镜像要已在本机。
 
 只读：本脚本不写文件，不发信号，不启动或停止 vLLM。在容器中运行的检查与第 6 步相同：经 docker exec 以
 python3 -I -S -B 运行，从标准输入读入检查脚本，不写容器内的任何文件（包括 /tmp）。
@@ -29,8 +31,9 @@ import subprocess
 import sys
 
 DEFAULT_KIT = "/root/pd-diag/v4.2.3/cluster"
-RUN_IMAGE = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL",
-             "--security-opt", "no-new-privileges", "--log-driver", "none", "--entrypoint"]
+RUN_IMAGE = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only", "--memory", "1g",
+             "--cap-drop", "ALL",
+             "--security-opt", "no-new-privileges", "--log-driver", "none"]
 MAX_RESULT = 15
 
 
@@ -129,6 +132,17 @@ def old_panel_signs(m, name, k, lines):
     return signs
 
 
+def left_over(m, names):
+    """The given one-off containers that still exist (running or not), or None when docker ps fails."""
+    if not names:
+        return []
+    rc, out, err = m.run(["docker", "ps", "-a", "--filter", "name=panel2-patch-precheck-", "--format", "{{.Names}}"], 60)
+    if rc != 0:
+        return None
+    have = set(out.split())
+    return [x for x in names if x in have]
+
+
 def main():
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
         print("要用 python3 -I -S -B 运行")
@@ -168,10 +182,14 @@ def main():
     seen, image_set = {}, set(images)
     orig_dexec, orig_agent, orig_lines = m.dexec, m.agent, m.precheck_lines
 
+    one_off = {}   # image -> names of the one-off containers started for it
+
     def dexec(container, args, timeout=120, stdin=None):
         if container in image_set:
             args = list(args)
-            return m.run(RUN_IMAGE + [args[0], container] + args[1:], timeout, stdin)
+            name = "panel2-patch-precheck-%d-%d" % (os.getpid(), sum(len(v) for v in one_off.values()) + 1)
+            one_off.setdefault(container, []).append(name)
+            return m.run(RUN_IMAGE + ["--name", name, "--entrypoint", args[0], container] + args[1:], timeout, stdin)
         return orig_dexec(container, args, timeout, stdin)
 
     def agent(n, mode, *args, **kw):
@@ -209,7 +227,8 @@ def main():
             if rc != 0:
                 o.fail("%s：本机没有这个镜像（docker image inspect：%s）" % (label, m.last_line(out, err)))
                 continue
-            o.info("%s：用该镜像起一次性容器检查（不启动 vLLM，无网络，只读文件系统，结束即删除）" % label)
+            o.info("%s：用该镜像起一次性容器检查（入口改为 python3，不启动 vLLM；不挂载目录和设备，无网络，"
+                   "只读文件系统，内存上限 1 GiB，结束即删除）" % label)
         else:
             running = m.container_running(name)
             if running is None:
@@ -244,6 +263,14 @@ def main():
             notes.append("%s 的 Mooncake 库不是已知版本：带回上方换库前核对的输出（结果 %s，编译内容 %s）"
                          % (label, res_mc or "无", build or "无"))
             bring.add(name)
+        if is_image:
+            left = left_over(m, one_off.get(name, []))
+            if left is None:
+                o.fail("%s：不能核对一次性容器是否已删除（docker ps 没有执行成功）" % label)
+            elif left:
+                o.fail("%s：一次性容器没有删除：%s；执行 docker rm -f %s" % (label, "、".join(left), " ".join(left)))
+            else:
+                o.ok("%s：一次性容器 %d 个均已删除" % (label, len(one_off.get(name, []))))
 
     print("")
     print("==== 结果（补丁提前检查）====")
