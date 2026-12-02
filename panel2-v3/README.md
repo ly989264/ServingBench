@@ -40,7 +40,7 @@ glm53-1 每台 P、D 机器                                   监控机
 | 节点 | 12 台 P、D 机器，容器 `vllm-ascend-glm53-v30`；节点目录 `/data/pd-diag/conf`、`/data/pd-diag/logs`；`PD_DIAG_LEVEL` 未设置 |
 | 数据量（11-28） | `phase_line` 约 295 万行、`diag_event` 约 146 万行，TTL 30 天和 15 天 |
 
-完整清单见 [`../site/内网现状.md`](../site/内网现状.md) 第 3.2 节。
+完整清单见 [`../site/内网现状.md`](../site/内网现状.md) 第 8.2 节。
 
 ## 3. 与新方案（`panel2-v4/`）的差别
 

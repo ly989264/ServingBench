@@ -1,0 +1,21 @@
+name: vllm-grafana
+# 共用的 Grafana。容器名、端口、数据卷、网络、环境变量与原容器相同，由 migrate.py grafana 按迁移第 0 步的记录核对。
+services:
+  grafana:
+    image: ${GRAFANA_IMAGE}
+    pull_policy: never                     # 镜像不在本机时报错退出，不删除原容器
+    container_name: vllm-pd-grafana
+    restart: unless-stopped                # 与原容器的重启策略相同
+    ports: ["3000:3000"]
+    environment:                           # 原容器中由部署者设置的环境变量，由 migrate.py grafana 按第 0 步的记录写入
+      - <原容器的环境变量>
+    volumes:
+      - vllm-pd-grafana-data:/var/lib/grafana
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./legacy-dashboards:/etc/grafana/dashboards:ro
+      - /data/grafana/panels/projects:/data/grafana/panels/projects:ro
+    networks: [vllm-pd-monitor]
+volumes:
+  vllm-pd-grafana-data: {external: true}   # 使用已有数据卷；名称写错时 compose 报错、不启动
+networks:
+  vllm-pd-monitor: {external: true}

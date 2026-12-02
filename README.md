@@ -1,21 +1,41 @@
 # ServingBench：vLLM P/D 集群的监控面板
 
-本仓库是内网 vLLM P/D 分离集群监控面板的维护仓库，记录内网环境的现状，并存放三套面板的源码：面板一（服务侧 Prefill / Decode 看板，Prometheus）、旧面板二（请求时延拆解，节点写文件、监控机拉取）、新面板二（请求时延拆解，采集进程 + 入库进程）。全部面板装在内网一台监控机上，共用一个 Grafana。
+本仓库是内网 vLLM P/D 分离集群监控面板的维护仓库，记录内网环境的现状，并存放三套面板的源码：面板一（服务侧 Prefill / Decode 看板，Prometheus）、旧面板二（请求时延拆解，节点写文件、监控机拉取）、新面板二（请求时延拆解，采集进程 + 入库进程）。全部面板装在内网一台监控机上，放在 `/data/grafana/panels/` 下按项目组织，共用一个由 compose 管理的 Grafana。
 
 仓库里的改动不会自动到达内网：由 role1 出包，在内网执行。本仓库公开，现场的地址、目录、账号都不写进来（见 [`AGENTS.md`](AGENTS.md)）。
 
-## 现状（2026-11-28）
+## 常见操作
 
-| 面板 | 目录 | 集群 | 版本 | 状态 |
+| 操作 | 见 |
+|---|---|
+| 面板一：增加集群、修改抓取目标、看板版本升级、删除集群 | [`site/内网现状.md`](site/内网现状.md) 第 7 节 |
+| 面板二：增加集群 | test-glm53 见 [`panel2-v4/`](panel2-v4/)；线上集群按线上上线操作单；其他集群目前没有通用材料 |
+| 面板二：删除集群 | [`site/内网现状.md`](site/内网现状.md) 第 7 节 |
+| 自定义看板：新建看板目录、增加、修改、删除看板 | [`site/内网现状.md`](site/内网现状.md) 第 7 节 |
+| Grafana 文件夹：增加、改名、移动、删除 | [`site/内网现状.md`](site/内网现状.md) 第 7 节 |
+| 核对监控机现状 | [`monitor/probe/`](monitor/probe/) |
+| 工具的用法 | [`monitor/panels/tools/README.md`](monitor/panels/tools/README.md) |
+
+## 现状（2026-12-01，面板整理后）
+
+监控机已按面板整理操作单（[`monitor/MIGRATION.zh-CN.md`](monitor/MIGRATION.zh-CN.md)）整理为五个项目：
+
+| 项目 | 内容 | 面板源码 | 版本 | 状态 |
 |---|---|---|---|---|
-| 面板一 | [`panel1/`](panel1/) | glm53-0、glm53-1、glm53-2、dsv41-flash-1 … 5（8 个） | v1.2 | 线上在用 |
-| 旧面板二 | [`panel2-v3/`](panel2-v3/) | glm53-1 | v3.4-extra-t53 | 线上在用，冻结 |
-| 新面板二 | [`panel2-v4/`](panel2-v4/) | test-glm53（线下测试集群） | v4.0-extra | 已部署、待验收；本仓库内容的本地全链路运行（模拟采集进程 → ClickHouse → 入库进程 → 看板）已跑通，见 [`interface/README.md`](interface/README.md) 6.1 节 |
-| 新面板二的采集接口（接口一） | [`interface/`](interface/) | test-glm53 的采集进程 | pd_diag_v1 | 随新面板二 |
+| `vllm-panel1` | 线上集群的面板一：glm53-0、glm53-1、glm53-2、dsv41-flash-1 … 5（8 个） | [`panel1/`](panel1/) | v1.2 | 线上在用 |
+| `vllm-test-panel1` | 测试集群 test-glm53 的面板一 | [`panel1/`](panel1/) | v1.2 | 在用 |
+| `vllm-panel2` | 线上集群的面板二 | [`panel2-v4/`](panel2-v4/) | — | 空；线上集群改用新面板二时装入 |
+| `vllm-test-panel2` | test-glm53 的新面板二 | [`panel2-v4/`](panel2-v4/) | 见 `panel2-v4/` | 新面板二已部署到 test-glm53，见 [`panel2-v4/`](panel2-v4/) |
+| `other-panel1` | 其他组件的面板（pypto-test 看板） | — | — | 在用 |
+
+| 不属于项目的部署 | 源码 | 状态 |
+|---|---|---|
+| glm53-1 旧面板二（`v3.4-extra-t53`） | [`panel2-v3/`](panel2-v3/) | 线上在用，冻结；线上集群改用新面板二时卸载 |
+| 新面板二的采集接口（接口一，pd_diag_v1） | [`interface/`](interface/) | 随新面板二 |
 
 同类面板部署到内网后，由 role1 在本表加一行，指向它的目录和 [`site/resources/`](site/resources/) 中的清单。
 
-内网的端口、目录、容器、看板和数据源清单见 [`site/内网现状.md`](site/内网现状.md)；每个目录改动后影响内网哪里，见 [`site/改动影响表.md`](site/改动影响表.md)。
+监控机的目录、项目、端口、容器、看板和数据源见 [`site/内网现状.md`](site/内网现状.md)；每个目录改动后影响内网哪里，见 [`site/改动影响表.md`](site/改动影响表.md)。
 
 ## 角色与目录
 
@@ -24,6 +44,7 @@
 | 目录 | 修改者 | 其他角色 |
 |---|---|---|
 | `site/` | role1；`site/resources/` 下的清单由各角色维护自己的一份 | 只读 |
+| `monitor/` | role1 | 只读 |
 | `interface/` | role1 | 只读 |
 | `panel1/` | role1 | role2 只读，复制到新目录另建 |
 | `panel2-v3/` | role1（冻结） | 只读 |
@@ -38,9 +59,9 @@
 
 由 role1 在内网执行，每一步通过后再做下一步。线上集群只用 role1 在 test-glm53 复核后打过标记 `panel2-v4-online-<VERSION>` 的版本。
 
-1. **test-glm53 验收。** 用真实请求复核第 6 步的失败项，确认采集进程的状态文档持续入库、请求可查、四条告警已加载（[`site/内网现状.md`](site/内网现状.md) 第 9 节第 3、7 项）。三个脚本已于 11-30 在现场替换，Grafana 凭据文件 `/root/.vllm-pd-grafana.env` 已建好（[`site/内网现状.md`](site/内网现状.md) 第 9 节第 9 项）：`panel1/tools/arrange_boards.py` 的修复版能读新面板二的集群目录（[`panel1/README.md`](panel1/README.md) 第 6 节）；面板一升级、`arrange_boards.py` 和检测脚本改从凭据文件读 Grafana 账号，迁移 glm53-1 时 `deploy.env` 改名不再影响它们。
-2. **glm53-0、glm53-2 首装。** 两套目前只有面板一。各用注册表里已有的端口基数、独立的 ClickHouse 数据目录、自己的看板和数据源，面板一保留。装完一套，核对抓取和告警、执行 `arrange_boards.py apply`，再装下一套。
-3. **glm53-1 迁移。** 最后做，先演练回退。迁移替换的内容和回退要恢复的内容见下表。
+1. **test-glm53 验收。** 新面板二已部署到项目 `vllm-test-panel2`，用真实请求验收，见 [`panel2-v4/`](panel2-v4/)。
+2. **glm53-0、glm53-2 首装。** 两套目前只有面板一。装入项目 `vllm-panel2`，各用独立的 ClickHouse 数据目录、自己的看板和数据源，面板一保留。装完一套核对一套，再装下一套。
+3. **glm53-1 迁移。** 最后做，先演练回退。下表是面板整理之前制定的迁移步骤；整理后监控机一侧改为先卸载旧面板二，再把 glm53-1 装入项目 `vllm-panel2`（沿用基址 18100），表中登记注册表和 `arrange_boards.py` 的部分不再适用，以线上上线操作单为准。
 4. **验收与清理分开。** 每套确认面板一没有退化、新面板二持续入库后，再由 role1 单独决定删除旧表（`drop-old-tables`）和旧诊断文件；回退期内不删。旧表的保留期（`phase_line` 30 天、`diag_event` 15 天）在此期间照常生效。
 
 | glm53-1 迁移的步骤（`panel2-v4/bin/`） | 替换或删除的内容 | 回退时恢复 |
@@ -52,15 +73,16 @@
 | 建表（`clickhouse/schema.sql`） | 新增四个表；`CREATE OR REPLACE VIEW vllm_pd.request_json` 替换旧方案的同名视图 | 用 `panel2-v3/` 的部署包重建旧视图 |
 | `migrate_deploy_env.sh drop-old-tables --yes` | 删除旧方案的 9 个表和视图及 Vector 的数据卷 | 不可恢复，只在回退期结束后执行 |
 
-回退完成后执行一次 `arrange_boards.py apply`。旧表还在，不等于旧服务能原样恢复：以上各项都恢复后，旧面板二才回到迁移前的状态。
+旧表还在，不等于旧服务能原样恢复：以上各项都恢复后，旧面板二才回到迁移前的状态。
 
 ## 目录
 
 | 目录 | 内容 |
 |---|---|
-| `site/` | 内网现状（文档与 YAML）、改动影响表、只读检测脚本 `check_site_state.py` 及其说明和测试、各角色的内网资源清单（`resources/`） |
+| `site/` | 内网现状（文档与 YAML）、改动影响表、整理前的只读检测脚本 `check_site_state.py` 及其说明和测试、各角色的内网资源清单（`resources/`） |
+| `monitor/` | 监控机 `/data/grafana/panels/` 的布局源文件：`tools/` 中的工具、共用 Grafana 的 compose 文件、五个项目的骨架、整理操作单；只读探测脚本 `panels_probe.py` |
 | `interface/` | 接口一：采集进程对入库进程提供的 HTTP 接口规范、JSON Schema、样例、模拟采集进程、接口校验脚本 |
-| `panel1/` | 面板一 v1.2 部署包源码、升级脚本、加集群和整理文件夹的工具、测试 |
+| `panel1/` | 面板一 v1.2 部署包源码（监控机上的发布目录由它打包）、测试；`tools/` 中的升级、加集群和整理文件夹的工具已在现场退役 |
 | `panel2-v3/` | 旧面板二部署包（线上 glm53-1 的版本） |
 | `panel2-v4/` | 新面板二的监控机侧：入库进程、ClickHouse 建表、看板生成、告警规则、接口二 |
 
