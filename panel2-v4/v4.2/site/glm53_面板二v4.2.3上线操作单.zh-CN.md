@@ -316,11 +316,9 @@ python3 -I -S -B /root/pd-diag/panel2_link_probe.py node --conf /root/pd-diag/<�
 
 ## 第 7 步：核对共用目录，在新容器中安装
 
-**做什么。** 先只读核对共用的目录和文件：脚本按 Docker 记录的挂载，算出新容器的节点文件目录 `/data/pd-diag/conf` 和启动文件在宿主机上的路径，找出本机其他也能看到它们的容器（旧容器、proxy 容器等）：
-- 节点文件目录：其他运行中的容器里没有进程在使用它（命令行、环境变量、工作目录、打开的文件），本步写入节点文件不影响旧容器；
-- 启动文件：在新容器自身的文件系统中时，写入两行 export 只影响新容器；与其他容器共用、且那个容器的 vLLM 在运行时，安装时不改启动文件，两行 export 在第 18 步停止旧容器的 vLLM 之后写入。旧容器的 vLLM 按常规方式重启时因此不会读到这两行。
+**做什么。** 先只读核对共用的节点文件目录：脚本按 Docker 记录的挂载，算出新容器的节点文件目录 `/data/pd-diag/conf` 在宿主机上的路径，找出本机其他也能看到它的容器（旧容器、proxy 容器等），核对其中运行的进程都没有在使用它（命令行、环境变量、工作目录、打开的文件），本步写入节点文件不影响旧容器。
 
-然后安装：本机每个新容器先备份，再安装诊断补丁、换 Mooncake 库、写节点文件和启动文件的两行 export（按上面的核对结果）；备份在容器内 `/data/pd-diag/backup-v4.2/<容器名>/` 和宿主机的 `/root/pd-diag-v4.2/backup/<容器名>/`。本机为 proxy 所在机器时，另在 proxy 容器中装采集进程和它的配置文件 `fetcher.json`，不启动。安装命令自身也先做同样的核对，有其他容器的进程在使用节点文件目录时不改动任何文件。
+然后安装：本机每个新容器先备份，再安装诊断补丁、换 Mooncake 库、写节点文件和启动文件的两行 export；原启动文件在备份中，回退时还原。启动文件与旧容器共用时，旧容器的 vLLM 一直在运行，读不到新写入的两行，不受影响。备份在容器内 `/data/pd-diag/backup-v4.2/<容器名>/` 和宿主机的 `/root/pd-diag-v4.2/backup/<容器名>/`。本机为 proxy 所在机器时，另在 proxy 容器中装采集进程和它的配置文件 `fetcher.json`，不启动。安装命令自身也先做同样的核对，有其他容器的进程在使用节点文件目录时不改动任何文件。
 
 核对共用的目录和文件（只读）：
 
@@ -328,7 +326,7 @@ python3 -I -S -B /root/pd-diag/panel2_link_probe.py node --conf /root/pd-diag/<�
 python3 -I -S -B /root/pd-diag/v4.2.3/cluster/pd_diag_node.py shared /root/pd-diag/<集群名>.conf --node <本机地址>
 ```
 
-最后一行应为 `RESULT: OK`。每个新容器两行：节点文件目录在宿主机上的路径和与之共用的容器，启动文件是否与其他容器共用。报「还有其他容器在使用」时停止，带回输出。
+最后一行应为 `RESULT: OK`。每个新容器一行：节点文件目录在宿主机上的路径和与之共用的容器。报「还有其他容器在使用」时停止，带回输出。
 
 安装：
 
@@ -336,7 +334,7 @@ python3 -I -S -B /root/pd-diag/v4.2.3/cluster/pd_diag_node.py shared /root/pd-di
 python3 /root/pd-diag/v4.2.3/cluster/pd_diag_node.py install /root/pd-diag/<集群名>.conf --node <本机地址>
 ```
 
-最后一行应为 `RESULT: OK`。启动文件与旧容器共用时，有一行 INFO「两行 export 暂不写入」，属正常。proxy 所在机器另有一行 INFO「proxy 文件没有替换」（附录 E 第 1 条）。安装可以重复执行：已装好的容器不再改动。
+最后一行应为 `RESULT: OK`。proxy 所在机器另有一行 INFO「proxy 文件没有替换」（附录 E 第 1 条）。安装可以重复执行：已装好的容器不再改动。
 
 **回退。** 按备份还原本机各新容器（新容器的 vLLM 没有启动，旧容器不受影响）；节点文件按第一次安装前的状态还原或删除：
 
@@ -618,8 +616,8 @@ python3 -I -S -B /root/pd-diag/old_panel2_cleanup.py node remove
 
 ## 第 18 步：核对共用目录，在新容器中安装
 
-**做什么。** 先只读核对：本机各实例端口都没有程序在监听（旧容器的 vLLM 已停止）；共用节点文件目录的其他容器中没有进程在使用它；共用启动文件的其他容器中没有 vLLM 在运行。再执行安装：
-- glm53-0、glm53-2：新容器已在第 7 步装好，不再改动；启动文件与旧容器共用、第 7 步没有写入两行 export 时，本步写入，原启动文件先加入备份。
+**做什么。** 先只读核对：本机各实例端口都没有程序在监听（旧容器的 vLLM 已停止）；共用节点文件目录的其他容器中没有进程在使用它。再执行安装：
+- glm53-0、glm53-2：新容器已在第 7 步装好，不再改动。
 - glm53-1：与第 7 步相同，先备份，再安装诊断补丁、换 Mooncake 库、写节点文件和启动文件的两行 export；proxy 所在机器上另在 proxy 容器中装采集进程。
 
 核对（只读）：
@@ -628,7 +626,7 @@ python3 -I -S -B /root/pd-diag/old_panel2_cleanup.py node remove
 python3 -I -S -B /root/pd-diag/v4.2.3/cluster/pd_diag_node.py shared /root/pd-diag/<集群名>.conf --node <本机地址> --stopped
 ```
 
-最后一行应为 `RESULT: OK`。报「仍有程序在监听」「还有其他容器在使用」或「还有 vLLM 在运行」时，回到第 16 步。
+最后一行应为 `RESULT: OK`。报「仍有程序在监听」或「还有其他容器在使用」时，回到第 16 步。
 
 安装：
 
@@ -636,7 +634,7 @@ python3 -I -S -B /root/pd-diag/v4.2.3/cluster/pd_diag_node.py shared /root/pd-di
 python3 /root/pd-diag/v4.2.3/cluster/pd_diag_node.py install /root/pd-diag/<集群名>.conf --node <本机地址>
 ```
 
-最后一行应为 `RESULT: OK`，输出中不应有「两行 export 暂不写入」。
+最后一行应为 `RESULT: OK`。
 
 **回退。** 见附录 B。
 
@@ -894,7 +892,7 @@ find /root/pd-diag-v4.2/backup/<vLLM 容器名> -name libmooncake_store.so -exec
 4. 生成看板只写出文件。集群侧换了段定义（入库进程日志出现新的「段定义 …」一行）后，执行第 22 步的生成看板命令；Grafana 每 10 秒读取一次看板目录，看板随之更新，不需要再执行 `grafana_reload.py`。
 5. 看板上不显示到面板一看板的链接：`grafana.env` 中 `PANEL1_P_UID`、`PANEL1_D_UID` 为空。
 6. 采集进程的负载：采集进程用 16 个读取线程，每个实例每秒读一次。实验室用 72 个模拟实例（P 8 个、D 64 个）测得：约 52 个请求/s 时占一个核的 12%，常驻内存 320 MiB；约 104 个请求/s 时占一个核的 19%，常驻内存 601 MiB，读取都没有滞后。常驻内存随未完成的请求数增加，每个约 0.2 MiB；proxy 所在机器应留出至少 1 GiB 可用内存。
-7. 共用的目录：第 7 步之后，`/data/pd-diag/conf/` 中已有新版本的节点文件，旧容器能看到但不读取（第 7 步已核对没有进程使用它）。启动文件与旧容器共用时，两行 export 在第 18 步才写入，此前旧容器的 vLLM 按常规方式重启不受影响。
+7. 共用的目录：第 7 步之后，`/data/pd-diag/conf/` 中已有新版本的节点文件，旧容器能看到但不读取（第 7 步已核对没有进程使用它）。启动文件与旧容器共用时，第 7 步写入的两行 export 旧容器也能看到：运行中的旧容器的 vLLM 不读取，不受影响；节点文件在时，带着这两行重新启动未打补丁的 vLLM 也能正常服务。附录 B 的 `rollback` 把启动文件和节点文件一并还原，旧容器启动时读到的是原启动文件。
 8. test-glm53 按「test-glm53 面板二 v4.2.1 → v4.2.3 增量更新操作单」单独更新，不在本操作单中。它的发布目录是按 v4.2、v4.2.1 的操作单解包的，文件属主可能是打包机的 uid，按附录 F 核对和修正。
 
 ## 附录 F　test-glm53 发布目录的属主
