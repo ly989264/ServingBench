@@ -977,13 +977,13 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py folders
 
 **回退。** 只读，无需回退。
 
-看板用到的数据源加在 `projects/other-panel1/grafana/datasources.yaml` 中，步骤见 `pypto-test看板/pypto-test看板修改说明.zh-CN.md` 第 6 节。
+看板用到的数据源加在 `projects/other-panel1/grafana/datasources.yaml` 中，步骤见本目录中的 [`pypto-test看板修改说明.zh-CN.md`](pypto-test看板修改说明.zh-CN.md) 第 6 节。
 
 ---
 
 ## 第 9 节　自定义看板：增加或修改看板
 
-在已有的看板目录中放入新的看板文件，或修改已有的看板文件。以下以项目 `other-panel1` 的看板目录为例；pypto-test 看板的目录 `/data/grafana/pypto-test` 是指向 `projects/other-panel1/pypto-test` 的链接，经链接操作效果相同，在网页上编辑后导出的方法见 `pypto-test看板/pypto-test看板修改说明.zh-CN.md` 第 3 节。
+在已有的看板目录中放入新的看板文件，或修改已有的看板文件。以下以项目 `other-panel1` 的看板目录为例；pypto-test 看板的目录 `/data/grafana/pypto-test` 是指向 `projects/other-panel1/pypto-test` 的链接，经链接操作效果相同，在网页上编辑后导出的方法见本目录中的 [`pypto-test看板修改说明.zh-CN.md`](pypto-test看板修改说明.zh-CN.md) 第 3 节。
 
 ### 第 1 步：放置看板文件，备份原文件（宿主机）
 
