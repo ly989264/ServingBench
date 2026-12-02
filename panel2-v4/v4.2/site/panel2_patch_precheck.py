@@ -19,7 +19,8 @@
   --security-opt no-new-privileges --log-driver none --name panel2-patch-precheck-<进程号>-<序号>
   --entrypoint python3 <镜像> -I -S -B -
   --entrypoint 覆盖镜像自带的入口和 CMD，不启动 vLLM；不挂载目录（包括 /data），不映射设备（包括 NPU），
-  不用 --privileged，不联网；检查结束后容器即删除，脚本再核对这些容器确已删除。镜像要已在本机。
+  不用 --privileged，不联网；检查结束后容器即删除，脚本再用 docker ps -a 核对这些容器确已删除（检查超时，
+  或本脚本被 Ctrl-C、SIGTERM、SIGHUP 中断时同样核对），有残留时报不通过并给出 docker rm -f 命令。镜像要已在本机。
 
 只读：本脚本不写文件，不发信号，不启动或停止 vLLM。在容器中运行的检查与第 6 步相同：经 docker exec 以
 python3 -I -S -B 运行，从标准输入读入检查脚本，不写容器内的任何文件（包括 /tmp）。
@@ -27,8 +28,10 @@ python3 -I -S -B 运行，从标准输入读入检查脚本，不写容器内的
 """
 import importlib.util
 import os
+import signal
 import subprocess
 import sys
+import time
 
 DEFAULT_KIT = "/root/pd-diag/v4.2.3/cluster"
 RUN_IMAGE = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only", "--memory", "1g",
@@ -143,6 +146,14 @@ def left_over(m, names):
     return [x for x in names if x in have]
 
 
+class Interrupted(Exception):
+    pass
+
+
+def on_term(signum, frame):
+    raise Interrupted()
+
+
 def main():
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
         print("要用 python3 -I -S -B 运行")
@@ -216,70 +227,98 @@ def main():
     checked = set()
     targets = [(x, False) for x in names] + [(x, True) for x in images]
     notes, exports, old, bring = [], [], set(), set()
-    for name, is_image in targets:
-        label = ("镜像 %s" % name) if is_image else ("容器 %s" % name)
-        n = {"side": "", "container": name, "start": ""}
-        print("")
-        print("---- %s ----" % label)
-        o.start(name, "%s：启动文件 " % m.tag(n))
-        if is_image:
-            rc, out, err = m.run(["docker", "image", "inspect", "-f", "{{.Id}}", name], 60)
-            if rc != 0:
-                o.fail("%s：本机没有这个镜像（docker image inspect：%s）" % (label, m.last_line(out, err)))
-                continue
-            o.info("%s：用该镜像起一次性容器检查（入口改为 python3，不启动 vLLM；不挂载目录和设备，无网络，"
-                   "只读文件系统，内存上限 1 GiB，结束即删除）" % label)
-        else:
-            running = m.container_running(name)
-            if running is None:
-                o.fail("%s：本机没有这个容器（docker ps -a 列出本机的容器）" % label)
-                continue
-            if not running:
-                o.fail("%s：容器未运行，不能经 docker exec 检查；可由它的镜像用 --image 检查" % label)
-                continue
-        m.container_precheck(n, conf, o)
-        checked.add(name)
-        got = seen.get(name, {})
-        k, lines = got.get("k", {}), got.get("lines", [])
-        if k.get("state") != "installed" and o.fails.get(name):
-            signs = old_panel_signs(m, name, k, lines)
-            if signs:
-                o.info("%s：有旧面板二补丁的迹象（%s）。新容器由未打补丁的备份新建时，该容器的结果不代表新容器，"
-                       "用 --image 核对该备份" % (label, "；".join(signs)))
-                notes.append("%s 有旧面板二补丁的迹象：新容器由未打补丁的备份新建时，用 --image 核对该备份" % label)
-                old.add(name)
-        if "prc" in got and got["prc"] not in (0, 1) and not is_image and name not in old:
-            exports.append(name)
-        if k.get("mc_lib", "").startswith("other"):
-            # step 6 stops here without the Mooncake precheck; its output is printed for the bring-back only
-            rc, out, err = m.dexec(name, ["python3", "-I", "-S", "-B", "-"], 600,
-                                   open(m.mc_precheck_path(), encoding="utf-8").read())
-            res_mc = next((x.split("=", 1)[1] for x in out.splitlines()[::-1] if x.startswith("mc_pre result=")), "")
-            build = next((x.rsplit("result=", 1)[1].split()[0] for x in out.splitlines()
-                          if x.startswith("mc_build ") and "result=" in x), "")
-            o.info("%s：换库前核对脚本的输出（只供带回，不改变判定）：" % label)
-            for x in (out + err).splitlines()[-21:]:
-                o.say("      " + x)
-            notes.append("%s 的 Mooncake 库不是已知版本：带回上方换库前核对的输出（结果 %s，编译内容 %s）"
-                         % (label, res_mc or "无", build or "无"))
-            bring.add(name)
-        if is_image:
-            left = left_over(m, one_off.get(name, []))
-            if left is None:
-                o.fail("%s：不能核对一次性容器是否已删除（docker ps 没有执行成功）" % label)
-            elif left:
-                o.fail("%s：一次性容器没有删除：%s；执行 docker rm -f %s" % (label, "、".join(left), " ".join(left)))
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGHUP, on_term)
+    stopped, finished = False, set()
+    try:
+        for name, is_image in targets:
+            label = ("镜像 %s" % name) if is_image else ("容器 %s" % name)
+            n = {"side": "", "container": name, "start": ""}
+            print("")
+            print("---- %s ----" % label)
+            o.start(name, "%s：启动文件 " % m.tag(n))
+            if is_image:
+                rc, out, err = m.run(["docker", "image", "inspect", "-f", "{{.Id}}", name], 60)
+                if rc != 0:
+                    o.fail("%s：本机没有这个镜像（docker image inspect：%s）" % (label, m.last_line(out, err)))
+                    continue
+                o.info("%s：用该镜像起一次性容器检查（入口改为 python3，不启动 vLLM；不挂载目录和设备，无网络，"
+                       "只读文件系统，内存上限 1 GiB，结束即删除）" % label)
             else:
-                o.ok("%s：一次性容器 %d 个均已删除" % (label, len(one_off.get(name, []))))
+                running = m.container_running(name)
+                if running is None:
+                    o.fail("%s：本机没有这个容器（docker ps -a 列出本机的容器）" % label)
+                    continue
+                if not running:
+                    o.fail("%s：容器未运行，不能经 docker exec 检查；可由它的镜像用 --image 检查" % label)
+                    continue
+            m.container_precheck(n, conf, o)
+            checked.add(name)
+            got = seen.get(name, {})
+            k, lines = got.get("k", {}), got.get("lines", [])
+            if k.get("state") != "installed" and o.fails.get(name):
+                signs = old_panel_signs(m, name, k, lines)
+                if signs:
+                    o.info("%s：有旧面板二补丁的迹象（%s）。新容器由未打补丁的备份新建时，该容器的结果不代表新容器，"
+                           "用 --image 核对该备份" % (label, "；".join(signs)))
+                    notes.append("%s 有旧面板二补丁的迹象：新容器由未打补丁的备份新建时，用 --image 核对该备份" % label)
+                    old.add(name)
+            if "prc" in got and got["prc"] not in (0, 1) and not is_image and name not in old:
+                exports.append(name)
+            if k.get("mc_lib", "").startswith("other"):
+                # step 6 stops here without the Mooncake precheck; its output is printed for the bring-back only
+                rc, out, err = m.dexec(name, ["python3", "-I", "-S", "-B", "-"], 600,
+                                       open(m.mc_precheck_path(), encoding="utf-8").read())
+                res_mc = next((x.split("=", 1)[1] for x in out.splitlines()[::-1] if x.startswith("mc_pre result=")), "")
+                build = next((x.rsplit("result=", 1)[1].split()[0] for x in out.splitlines()
+                              if x.startswith("mc_build ") and "result=" in x), "")
+                o.info("%s：换库前核对脚本的输出（只供带回，不改变判定）：" % label)
+                for x in (out + err).splitlines()[-21:]:
+                    o.say("      " + x)
+                notes.append("%s 的 Mooncake 库不是已知版本：带回上方换库前核对的输出（结果 %s，编译内容 %s）"
+                             % (label, res_mc or "无", build or "无"))
+                bring.add(name)
+            if is_image:
+                left = left_over(m, one_off.get(name, []))
+                if left is None:
+                    o.fail("%s：不能核对一次性容器是否已删除（docker ps 没有执行成功）" % label)
+                elif left:
+                    o.fail("%s：一次性容器没有删除：%s；执行 docker rm -f %s" % (label, "、".join(left), " ".join(left)))
+                else:
+                    o.ok("%s：一次性容器 %d 个均已删除" % (label, len(one_off.get(name, []))))
+            finished.add(name)
+    except (Interrupted, KeyboardInterrupt):
+        # stopped by Ctrl-C or SIGTERM: the one-off containers started so far, after up to 10 seconds for --rm
+        stopped = True
+        print("")
+        print("检查被中断，核对已起的一次性容器")
+        names_all = [x for v in one_off.values() for x in v]
+        left = left_over(m, names_all)
+        for _ in range(10):
+            if not left:
+                break
+            time.sleep(1)
+            left = left_over(m, names_all)
+        o.start(None, None)
+        if left is None:
+            o.fail("不能核对一次性容器是否已删除（docker ps 没有执行成功）")
+        elif left:
+            o.fail("一次性容器没有删除：%s；执行 docker rm -f %s" % ("、".join(left), " ".join(left)))
+        elif names_all:
+            o.ok("一次性容器 %d 个均已删除" % len(names_all))
+        o.fail("检查被中断，结果不完整")
 
     print("")
     print("==== 结果（补丁提前检查）====")
-    res = ["材料：不通过：%s" % x[:120] for x in o.fails.get(None, [])]
+    res = ["%s不通过：%s" % ("" if stopped else "材料：", x[:120]) for x in o.fails.get(None, [])]
     for name, is_image in targets:
         label = ("镜像 %s" % name) if is_image else ("容器 %s" % name)
         f = o.fails.get(name, [])
         first = f[0][len(label) + 1:] if f and f[0].startswith(label + "：") else (f[0] if f else "")
-        res.append("%s：%s" % (label, "通过" if not f else "不通过 %d 项：%s" % (len(f), first[:110])))
+        if f:
+            res.append("%s：不通过 %d 项：%s" % (label, len(f), first[:110]))
+        else:
+            res.append("%s：%s" % (label, "通过" if name in finished else "未完成（检查被中断）"))
     res += notes
     if exports:
         res.append("诊断补丁的预检没有通过：按操作单附录 C 导出涉及的函数（容器 %s），与本屏输出一起带回" % "、".join(exports))
