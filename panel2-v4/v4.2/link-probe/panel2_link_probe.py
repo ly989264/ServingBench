@@ -251,6 +251,10 @@ def memory_item(container):
     parts, room = ["本机可用内存（MemAvailable）%s" % gib(avail)], avail
     if container:
         code, info = docker_get("/containers/%s/json" % urllib.parse.quote(container))
+        if code == 404:
+            ok = room >= MEM_NEED
+            return ok, "可用内存：%s；容器 %s 还不存在（新建之前），只按本机计：采集进程可用 %s，%s负载验证的要求 %s。建好容器后再执行一次本命令" % (
+                parts[0], container, gib(room), "不少于" if ok else "少于", gib(MEM_NEED))
         if code != 200 or not isinstance(info, dict):
             return False, "可用内存：读不到容器 %s 的信息（Docker API 返回 %s）" % (container, code)
         cg = cgroup_memory(int((info.get("State") or {}).get("Pid") or 0), info.get("Id")) if (info.get("State") or {}).get("Pid") else None

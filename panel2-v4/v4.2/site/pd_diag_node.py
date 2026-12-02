@@ -8,22 +8,31 @@
         只读：配置文件没有未填写的占位符，各项齐全、格式正确
   python3 -I -S -B pd_diag_node.py precheck <配置文件> --node <本机地址>
         只读：材料的 SHA256SUMS；本机各 vLLM 容器的诊断补丁预检、Mooncake 库、启动文件；
-        本机为采集进程所在机器时，采集进程所在容器的 Python、/data 剩余空间、9300 端口和各实例端口
+        本机为采集进程所在机器时，采集进程所在容器的 Python、/data 剩余空间、9300 端口；各实例端口只作提示
+        （新容器的 vLLM 启动之前连不上属正常，切换之后由 start-fetcher 和 check 核对）
+  python3 -I -S -B pd_diag_node.py shared <配置文件> --node <本机地址> [--stopped]
+        只读：本机各 vLLM 容器的节点文件目录 /data/pd-diag/conf 和启动文件是否与其他容器共用（按 Docker 记录的挂载
+        换算宿主机路径）；共用节点文件目录的运行中容器里，有没有进程在使用它（命令行、环境变量、工作目录、打开的文件）；
+        共用启动文件的容器里有没有 vLLM 在运行。--stopped（切换时用）：另核对本机各实例端口都没有程序在监听，
+        共用启动文件的其他容器中有 vLLM 在运行时不通过
   python3 pd_diag_node.py install <配置文件> --node <本机地址>
-        集群停机中：本机各 vLLM 容器先备份，再安装诊断补丁、换 Mooncake 库、写节点文件和启动文件的两行 export；
-        本机为采集进程所在机器时，在采集进程所在容器中安装采集进程
+        本机各 vLLM 容器的 vLLM 停止时：先按 shared 核对，共用节点文件目录的其他容器中有进程在使用它时不做任何改动；
+        再备份，安装诊断补丁、换 Mooncake 库、写节点文件和启动文件的两行 export。启动文件与其他容器共用、那个容器的
+        vLLM 还在运行时，启动文件不改，等那个容器的 vLLM 停止后再执行一次 install 写入两行 export；已安装的容器再执行
+        install 不改其他文件。本机为采集进程所在机器时，在采集进程所在容器中安装采集进程
   python3 pd_diag_node.py start-fetcher <配置文件> --node <本机地址>    集群启动后，在采集进程所在机器上启动采集进程
   python3 pd_diag_node.py stop-fetcher <配置文件> --node <本机地址>     停止采集进程
   python3 -I -S -B pd_diag_node.py check <配置文件> --node <本机地址>
         只读：本机各 vLLM 容器的补丁状态和节点文件；采集进程所在机器上另核对采集进程读取各实例的情况
   python3 pd_diag_node.py rollback <配置文件> --node <本机地址> --yes
-        集群停机中：按备份还原本机各 vLLM 容器；采集进程所在机器上先停止采集进程
+        本机各 vLLM 容器的 vLLM 停止时：按备份还原本机各 vLLM 容器（含启动文件），节点文件按备份还原或删除；
+        采集进程所在机器上先停止采集进程
   python3 pd_diag_node.py update-segments <配置文件> --node <本机地址> [--from <材料目录>]
         集群照常服务、不停机：只更新段定义。本机各 vLLM 容器中的节点文件 segments.json 换成材料目录中的一份
         （日志过滤器自动重读，不重启 vLLM）；采集进程所在机器上停止采集进程，装入材料目录中的采集进程和段定义，
         再启动，等到各实例与采集进程的段定义版本一致。--from 缺省为本脚本所在的目录；回到 v4.2 时写 v4.2 的材料目录
 
-precheck 和 check 只读：不写文件，不发信号，不启动或停止任何进程；在容器中运行的检查都用 python3 -I -S -B。
+precheck、shared 和 check 只读：不写文件，不发信号，不启动或停止任何进程；在容器中运行的检查都用 python3 -I -S -B。
 其余子命令的全部输出同时写进本机 /root/pd-diag-v4.2/logs/ 下的日志文件。每个子命令最后打印「结果」一段。
 以 root 执行；标准库，Python 3.6 及以上。
 """
@@ -41,7 +50,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # v4.2.1 changes only the segment definition and the fetcher (update-segments); what install puts into the containers,
 # the backup, the kit and the logs keep the v4.2 paths and names, so check and rollback work on a v4.2 installation.
 # v4.2.2 changes only the two read-only status queries (here and fetcher_check.py) to connect directly.
-RELEASE = "v4.2.2"
+RELEASE = "v4.2.3"
 VERSION = "v4.2"
 # segments.json of the releases (sha256): update-segments replaces only one of these in a container
 SEGMENTS_KNOWN = {"3e989a948dc6b6f1b12a0532df7ca7a37999d0f830de004e72662bf3f29345f8": "v4.2"}
@@ -54,7 +63,7 @@ NODE_HOME = "/root/pd-diag-" + VERSION                   # on this machine: logs
 CONF_DIR = "/data/pd-diag/conf"
 PATCH_KIT = os.path.join(HERE, "patch-kit")
 MC_KIT = os.path.join(HERE, "mooncake-kit")
-READ_ONLY = ("precheck", "check", "check-package", "check-conf")
+READ_ONLY = ("precheck", "shared", "check", "check-package", "check-conf")
 NO_NODE = ("check-package", "check-conf")
 KIT_ITEMS = ("patch-kit/vllm", "patch-kit/vllm-ascend", "patch-kit/p2d", "mooncake-kit/lib", "node")
 MC_NAME = {"orig": "现场原库", "v1": "替换库 v1", "v2": "替换库 v2", "v3": "替换库 v3", "v4": "替换库 v4",
@@ -334,6 +343,178 @@ def mc_check(n, o, label):
                % (tag(n), MC_NAME.get(label, label), res or last_line(out, err)))
 
 
+# ---- other containers that share this container's files ----------------------------------------------------------------
+READERS = """import os,sys
+top=sys.argv[1].rstrip('/');me=os.getpid();out=[]
+def under(t):
+ return t==top or t.startswith(top+'/')
+for p in os.listdir('/proc'):
+ if not p.isdigit() or int(p)==me:
+  continue
+ why=''
+ try:
+  c=open('/proc/%s/cmdline'%p,'rb').read().replace(b'\\0',b' ').decode('utf-8','replace').strip()
+ except OSError:
+  continue
+ if 'READERS_DONE' in c:
+  continue
+ if top in c:
+  why='cmdline'
+ if not why:
+  try:
+   if top.encode() in open('/proc/%s/environ'%p,'rb').read():
+    why='environ'
+  except OSError:
+   pass
+ if not why:
+  try:
+   if under(os.readlink('/proc/%s/cwd'%p)):
+    why='cwd'
+  except OSError:
+   pass
+ if not why:
+  try:
+   for fd in os.listdir('/proc/%s/fd'%p):
+    try:
+     if under(os.readlink('/proc/%s/fd/%s'%(p,fd))):
+      why='fd'
+      break
+    except OSError:
+     pass
+  except OSError:
+   pass
+ if why:
+  out.append('%s %s %s'%(p,why,c[:60].encode('ascii','replace').decode()))
+print('\\n'.join(out))
+print('READERS_DONE')"""
+
+
+def inspect_all():
+    """{name: docker inspect of the container} for every container on this machine, running or not."""
+    rc, out, err = run(["docker", "ps", "-aq"], 60)
+    ids = out.split()
+    if rc != 0 or not ids:
+        return {}
+    rc, out, err = run(["docker", "inspect"] + ids, 120)
+    try:
+        return {c["Name"].lstrip("/"): c for c in json.loads(out)}
+    except (ValueError, KeyError):
+        return {}
+
+
+def host_path(info, path):
+    """The path on this machine of a path inside the container (by its mounts), or None (the container's own files)."""
+    best = None
+    for m in info.get("Mounts") or []:
+        d = (m.get("Destination") or "").rstrip("/") or "/"
+        if path == d or path.startswith(d.rstrip("/") + "/"):
+            if best is None or len(d) > len(best[0]):
+                best = (d, m.get("Source") or "")
+    if not best or not best[1]:
+        return None
+    return best[1].rstrip("/") + path[len(best[0].rstrip("/")):]
+
+
+def seen_at(info, hp):
+    """Where a container sees the path hp of this machine (by its mounts), or None."""
+    best = None
+    for m in info.get("Mounts") or []:
+        src = (m.get("Source") or "").rstrip("/")
+        if src and (hp == src or hp.startswith(src + "/")):
+            if best is None or len(src) > len(best[0]):
+                best = (src, (m.get("Destination") or "").rstrip("/"))
+    return None if not best else best[1] + hp[len(best[0]):]
+
+
+def is_running(info):
+    return bool((info.get("State") or {}).get("Running"))
+
+
+def vllm_in(name):
+    """The vLLM processes of a running container, from Docker's process list (nothing is run inside the container)."""
+    rc, out, err = run(["docker", "top", name], 60)
+    if rc != 0:
+        return None
+    lines = out.splitlines()
+    head = lines[0].split() if lines else []
+    k = head.index("CMD") if "CMD" in head else (head.index("COMMAND") if "COMMAND" in head else len(head) - 1)
+    cmds = [x.split(None, k)[-1] for x in lines[1:] if len(x.split(None, k)) > k]
+    return [c for c in cmds if "vllm" + " serve" in c or "vllm.entrypoints" + ".openai.api_server" in c]
+
+
+def readers_in(name, path):
+    """(processes of a running container that use path, or None when it cannot be checked; how it was checked)."""
+    rc, out, err = dexec(name, ["python3", "-I", "-S", "-B", "-c", READERS, path], 60)
+    if "READERS_DONE" in out:
+        why = {"cmdline": "命令行", "environ": "环境变量", "cwd": "工作目录", "fd": "打开的文件"}
+        return ["进程 %s（%s：%s）" % (f[0], why.get(f[1], f[1]), f[2] if len(f) > 2 else "")
+                for f in (x.split(None, 2) for x in out.splitlines() if x.strip() and x != "READERS_DONE")], \
+            "进程的命令行、环境变量、工作目录和打开的文件"
+    rc, out, err = run(["docker", "top", name], 60)
+    if rc != 0:
+        return None, ""
+    return [x.strip()[:120] for x in out.splitlines()[1:] if path in x], "进程的命令行（容器中没有 python3）"
+
+
+def shared_report(n, conf, o, all_info=None, stopped=False):
+    """The node files' folder and the start file of n against the other containers of this machine. Fails when a
+    running container that shares the folder has a process using it. Returns {"defer": names}: the containers that
+    share the start file and run vLLM now (the two exports wait until they stop). stopped: also fails when such a
+    container runs vLLM."""
+    all_info = inspect_all() if all_info is None else all_info
+    me = all_info.get(n["container"])
+    res = {"defer": [], "readers": False}
+    if me is None:
+        o.fail("%s：本机没有这个容器" % tag(n))
+        res["readers"] = True
+        return res
+    ours = {x["container"] for x in conf["nodes"]} | {conf["FETCHER_CONTAINER"]}
+    hp = host_path(me, CONF_DIR)
+    if hp is None:
+        o.ok("%s：节点文件目录 %s 在容器自身的文件系统中，不与其他容器共用" % (tag(n), CONF_DIR))
+    else:
+        others = sorted((name, seen_at(i, hp), is_running(i)) for name, i in all_info.items()
+                        if name != n["container"] and seen_at(i, hp))
+        bad, fine = [], []
+        for name, path, up in others:
+            if not up:
+                fine.append("%s（已停止）" % name)
+                continue
+            users, how = readers_in(name, path)
+            if users is None:
+                bad.append("%s：读不到它的进程" % name)
+            elif users:
+                bad.append("%s 中%s" % (name, "、".join(users[:3])))
+            else:
+                fine.append("%s（运行中，%s都不涉及它%s）" % (name, how, "；本集群的容器" if name in ours else ""))
+        if bad:
+            res["readers"] = True
+            o.fail("%s：节点文件目录 %s（本机 %s）还有其他容器在使用：%s。先停止这些容器中的 vLLM 等进程"
+                   % (tag(n), CONF_DIR, hp, "；".join(bad)))
+        else:
+            o.ok("%s：节点文件目录 %s（本机 %s）%s" % (tag(n), CONF_DIR, hp, "与其他容器共用：%s；没有其他容器的进程在使用它"
+                                                  % "、".join(fine) if fine else "不与其他容器共用"))
+    hs = host_path(me, n["start"])
+    if hs is None:
+        o.ok("%s：启动文件 %s 在容器自身的文件系统中，写入两行 export 只影响本容器" % (tag(n), n["start"]))
+    else:
+        sharers = sorted((name, is_running(i)) for name, i in all_info.items() if name != n["container"] and seen_at(i, hs))
+        if not sharers:
+            o.ok("%s：启动文件 %s（本机 %s）不与其他容器共用" % (tag(n), n["start"], hs))
+        else:
+            for name, up in sharers:
+                v = vllm_in(name) if up else []
+                if v:
+                    res["defer"].append(name)
+            if stopped and res["defer"]:
+                o.fail("%s：共用启动文件 %s 的容器 %s 中还有 vLLM 在运行：先停止它们的 vLLM" % (tag(n), n["start"], "、".join(res["defer"])))
+            o.ok("%s：启动文件 %s（本机 %s）与容器 %s 共用；%s" % (
+                tag(n), n["start"], hs, "、".join("%s（%s）" % (x, "运行中" if u else "已停止") for x, u in sharers),
+                "其中 %s 的 vLLM 还在运行，install 不改启动文件，停止它的 vLLM 之后再执行一次 install 写入两行 export"
+                % "、".join(res["defer"]) if res["defer"] else "这些容器中没有 vLLM 在运行；rollback 时启动文件按备份还原，两行 export 随之去掉"))
+    return res
+
+
 def container_precheck(n, conf, o):
     running = container_running(n["container"])
     if running is None:
@@ -432,9 +613,14 @@ def container_install(n, conf, o):
                 o.say("      " + x[:200])
             o.fail("%s：预检没有通过，没有改任何文件" % tag(n))
             return False
+    sh = shared_report(n, conf, o)
+    if sh["readers"]:
+        o.fail("%s：没有改任何文件" % tag(n))
+        return False
+    defer = sh["defer"]
     if not copy_kit(n, o):
         return False
-    rc, k, raw = agent(n, "install", KIT_DIR, bk_of(n), n["start"], timeout=900)
+    rc, k, raw = agent(n, "install", KIT_DIR, bk_of(n), "" if defer else n["start"], timeout=900)
     o.detail("$ node_agent install %s\n%s" % (tag(n), raw))
     if rc != 0 or k.get("state_after", "installed" if k.get("installed") else "") != "installed":
         o.fail("%s：安装没有完成：%s" % (tag(n), k.get("error") or last_line(raw)))
@@ -449,9 +635,21 @@ def container_install(n, conf, o):
         o.ok("%s：备份 %s，在容器的 %s 和本机的 %s；写入 %s 个文件，其中按锚点改动的上游文件 %s 与包内结果逐字节相同；"
              "启动文件%s；节点文件%s" % (tag(n), backup_text(k.get("backup", "")), bk_of(n), dest, k.get("placed"),
                                  k.get("edited_exact"), "写入两行 export" if k.get("exports_written") == "1"
-                                 else "已有两行 export，未改", CONF_NAME.get(k.get("conf"), k.get("conf"))))
+                                 else "暂不改动" if defer else "已有两行 export，未改", CONF_NAME.get(k.get("conf"), k.get("conf"))))
         b = MC_NAME.get(k.get("mc_before"), k.get("mc_before") or "")
         o.ok("%s：Mooncake 库由%s%s换成替换库 v4" % (tag(n), b, " " if b[-1:] and ord(b[-1]) < 128 else ""))
+    if defer:
+        o.info("%s：启动文件 %s 与容器 %s 共用，那里的 vLLM 还在运行：两行 export 暂不写入。停止它的 vLLM 之后再执行一次 install"
+               % (tag(n), n["start"], "、".join(defer)))
+    elif k.get("installed"):
+        rc, k2, raw = agent(n, "exports", bk_of(n), n["start"], timeout=120)
+        o.detail("$ node_agent exports %s\n%s" % (tag(n), raw))
+        if rc != 0:
+            o.fail("%s：启动文件写入两行 export 没有完成：%s" % (tag(n), k2.get("error") or last_line(raw)))
+            return False
+        if k2.get("exports_written") == "1":
+            ok2, dest = backup_to_host(n)
+            o.ok("%s：启动文件 %s 写入两行 export（原文件已加入容器的 %s 和本机的 %s 中的备份）" % (tag(n), n["start"], bk_of(n), dest))
     (o.ok if readable(n) else o.fail)("%s：容器中能读到节点文件（两个 json 能解析，过滤器能编译）" % tag(n))
     return o.bad == 0
 
@@ -511,8 +709,8 @@ def fetcher_precheck(conf, o):
     if rc == 0 and not bad and len(out.splitlines()) == len(targets):
         o.ok("容器 %s 能连到全部 %d 个实例的 API server 端口" % (pc, len(targets)))
     else:
-        o.fail("容器 %s 连不到部分实例的 API server 端口（集群未启动时属正常，启动后再核对）：%s"
-               % (pc, "；".join(bad[:5]) or last_line(out, err)))
+        o.info("容器 %s 现在连不到部分实例的 API server 端口：%s。新容器的 vLLM 启动之前属正常；切换之后由 start-fetcher"
+               "（各实例都已读到）和 check 核对" % (pc, "；".join(bad[:5]) or last_line(out, err)))
 
 
 def fetcher_install(conf, o, src=HERE):
@@ -763,6 +961,24 @@ def cmd_precheck(conf, addr, o, args):
     return o.finish()
 
 
+def cmd_shared(conf, addr, o, args):
+    all_info = inspect_all()
+    stopped = "--stopped" in args
+    for n in local_nodes(conf, addr):
+        shared_report(n, conf, o, all_info, stopped)
+        if stopped:
+            targets = ["%s:%d" % (n["addr"], p) for p in n["ports"]]
+            rc, out, err = run([sys.executable, "-I", "-S", "-B", "-c", PROBE_PORTS] + targets, 30 + 3 * len(targets))
+            busy = [x.split()[0] for x in out.splitlines() if x.endswith(" open")]
+            if rc == 0 and len(out.splitlines()) == len(targets) and not busy:
+                o.ok("%s：%d 个实例端口都没有程序在监听（旧容器的 vLLM 已停止）" % (tag(n), len(targets)))
+            else:
+                o.fail("%s：实例端口 %s 仍有程序在监听：先停止旧容器的 vLLM" % (tag(n), "、".join(busy[:8]) or last_line(out, err)))
+    if not local_nodes(conf, addr):
+        o.info("本机没有 vLLM 容器（只有采集进程所在容器 %s）：没有要核对的项" % conf["FETCHER_CONTAINER"])
+    return o.finish()
+
+
 def cmd_install(conf, addr, o, args):
     for n in local_nodes(conf, addr):
         if not container_install(n, conf, o):
@@ -816,7 +1032,17 @@ def cmd_check(conf, addr, o, args):
         rc, k, raw = agent(n, "probe", n["start"], bk_of(n))
         st = k.get("state")
         (o.ok if st == "installed" else o.fail)("%s：文件状态为%s" % (tag(n), STATE_NAME.get(st, st or last_line(raw))))
-        (o.ok if k.get("exports") == "ok" else o.fail)("%s：启动文件 %s 的两行 export：%s" % (tag(n), n["start"], k.get("exports")))
+        if k.get("exports") == "ok":
+            o.ok("%s：启动文件 %s 的两行 export：ok" % (tag(n), n["start"]))
+        else:
+            q = Out("shared")
+            q.say = lambda s: None
+            defer = shared_report(n, conf, q)["defer"] if k.get("exports") == "absent" else []
+            if defer:
+                o.info("%s：启动文件 %s 还没有两行 export：与容器 %s 共用，那里的 vLLM 还在运行；停止它的 vLLM 之后执行 install 写入"
+                       % (tag(n), n["start"], "、".join(defer)))
+            else:
+                o.fail("%s：启动文件 %s 的两行 export：%s" % (tag(n), n["start"], k.get("exports")))
         (o.ok if readable(n) else o.fail)("%s：容器中能读到节点文件" % tag(n))
         (o.ok if k.get("mc_lib") == MC_NEW else o.fail)("%s：Mooncake 库为%s" % (tag(n), MC_NAME.get(k.get("mc_lib"), k.get("mc_lib"))))
         cur = container_segments(n)
@@ -914,7 +1140,7 @@ def cmd_check_conf(path, o):
     return o.finish()
 
 
-CMDS = {"precheck": cmd_precheck, "install": cmd_install, "start-fetcher": cmd_start_fetcher,
+CMDS = {"precheck": cmd_precheck, "shared": cmd_shared, "install": cmd_install, "start-fetcher": cmd_start_fetcher,
         "stop-fetcher": cmd_stop_fetcher, "check": cmd_check, "rollback": cmd_rollback, "update-segments": cmd_update_segments,
         "check-package": cmd_check_package, "check-conf": cmd_check_conf}
 
