@@ -1,0 +1,26 @@
+apiVersion: 1
+providers:
+  - name: vllm-panel2-glm53-0
+    type: file
+    folder: glm53-0
+    folderUid: <glm53-0 文件夹的 UID>    # 取自 /data/grafana/panels/grafana/folders.yaml
+    allowUiUpdates: false                    # 看板不能在网页上保存
+    updateIntervalSeconds: 10
+    options:
+      path: /data/grafana/panels/projects/vllm-panel2/clusters/glm53-0/boards
+  - name: vllm-panel2-glm53-1
+    type: file
+    folder: glm53-1
+    folderUid: <glm53-1 文件夹的 UID>    # 取自 /data/grafana/panels/grafana/folders.yaml
+    allowUiUpdates: false                    # 看板不能在网页上保存
+    updateIntervalSeconds: 10
+    options:
+      path: /data/grafana/panels/projects/vllm-panel2/clusters/glm53-1/boards
+  - name: vllm-panel2-glm53-2
+    type: file
+    folder: glm53-2
+    folderUid: <glm53-2 文件夹的 UID>    # 取自 /data/grafana/panels/grafana/folders.yaml
+    allowUiUpdates: false                    # 看板不能在网页上保存
+    updateIntervalSeconds: 10
+    options:
+      path: /data/grafana/panels/projects/vllm-panel2/clusters/glm53-2/boards

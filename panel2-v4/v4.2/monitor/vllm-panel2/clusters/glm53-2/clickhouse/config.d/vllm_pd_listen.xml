@@ -1,0 +1,8 @@
+<clickhouse>
+    <!-- Listen on every address so that the ingest process, the board generator and Grafana reach ClickHouse from
+         other containers of the same docker network. The image's own file with the same settings is hidden when the
+         cluster's config.d folder is mounted over /etc/clickhouse-server/config.d. -->
+    <listen_host>::</listen_host>
+    <listen_host>0.0.0.0</listen_host>
+    <listen_try>1</listen_try>
+</clickhouse>
