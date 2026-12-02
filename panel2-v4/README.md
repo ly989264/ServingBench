@@ -61,6 +61,7 @@ bash panel2-v4/v4.2/tests/v42/make_panel2_release.sh <诊断补丁目录> <Moonc
 | test-glm53 全新部署 | `v4.2/site/test-glm53_面板二部署操作单.zh-CN.md` |
 | test-glm53 由 v4.2 更新到 v4.2.1 | `v4.2/site/test-glm53_面板二v4.2到v4.2.1增量更新操作单.zh-CN.md` |
 | 部署或更新后的功能测试 | `v4.2/functest/test-glm53_面板二功能测试说明.zh-CN.md` |
+| 部署前核对监控机到各集群采集进程、proxy 所在机器到各实例的网络连通 | `v4.2/link-probe/使用说明.zh-CN.md` |
 
 操作单中的「材料」指由第 2 节生成的发布包和本仓库中的 `panel2_check.py`、`functest/`。
 
