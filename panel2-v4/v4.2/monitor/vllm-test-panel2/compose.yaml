@@ -1,0 +1,54 @@
+name: vllm-test-panel2
+x-app: &app                                # 入库进程和两个一次性任务共用：Python 镜像运行发布目录中的程序
+  image: ${PYTHON_IMAGE}
+  pull_policy: never
+  environment: {PYTHONUNBUFFERED: "1"}
+  networks: [vllm-pd-monitor]
+services:
+  clickhouse-test-glm53:
+    image: ${CLICKHOUSE_IMAGE}
+    pull_policy: never
+    container_name: vllm-test-panel2-clickhouse-test-glm53
+    restart: unless-stopped
+    ports: ["18190:8123"]                  # 基址 18190
+    ulimits: {nofile: {soft: 262144, hard: 262144}}
+    env_file: [clusters/test-glm53/clickhouse/server.env]
+    volumes:
+      - /data/vllm-test-panel2-clickhouse-test-glm53/data:/var/lib/clickhouse
+      - /data/vllm-test-panel2-clickhouse-test-glm53/logs:/var/log/clickhouse-server
+      - ./clusters/test-glm53/clickhouse/config.d:/etc/clickhouse-server/config.d:ro
+      - ./clusters/test-glm53/clickhouse/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --password \"$$CLICKHOUSE_PASSWORD\" -q 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    networks: [vllm-pd-monitor]
+  init-test-glm53:                         # 一次性任务：建表、调整保留期；可重复执行
+    <<: *app
+    container_name: vllm-test-panel2-init-test-glm53
+    command: [python3, /app/ingest/pd_ingest.py, init, --dir, /conf]
+    volumes:
+      - /data/grafana/panels/releases/vllm-test-panel2/${PANEL2_VERSION}:/app:ro
+      - ./clusters/test-glm53:/conf:ro
+    depends_on: {clickhouse-test-glm53: {condition: service_healthy}}
+  ingest-test-glm53:
+    <<: *app
+    container_name: vllm-test-panel2-ingest-test-glm53
+    restart: unless-stopped
+    command: [python3, /app/ingest/pd_ingest.py, run, --dir, /conf]
+    ports: ["18191:18191"]                 # 基址加 1：入库进程的状态端口
+    volumes:
+      - /data/grafana/panels/releases/vllm-test-panel2/${PANEL2_VERSION}:/app:ro
+      - ./clusters/test-glm53:/conf:ro
+    depends_on: {init-test-glm53: {condition: service_completed_successfully}}
+  board-test-glm53:                        # 一次性任务：生成看板文件，用 docker compose run --rm 执行
+    <<: *app
+    profiles: [tools]
+    command: [python3, /app/scripts/generate.py, --env, /conf/grafana.env, --out, /boards/vllm-test-panel2-request-test-glm53.json]
+    volumes:
+      - /data/grafana/panels/releases/vllm-test-panel2/${PANEL2_VERSION}:/app:ro
+      - ./clusters/test-glm53:/conf:ro
+      - ./clusters/test-glm53/boards:/boards
+networks:
+  vllm-pd-monitor: {external: true}

@@ -1,0 +1,10 @@
+apiVersion: 1
+datasources:
+  - name: vllm-test-panel2-clickhouse-test-glm53
+    uid: vllm-test-panel2-clickhouse-test-glm53
+    type: grafana-clickhouse-datasource
+    access: proxy
+    editable: false
+    jsonData: {host: vllm-test-panel2-clickhouse-test-glm53, port: 8123, protocol: http, username: vllm_reader, defaultDatabase: vllm_pd}
+    secureJsonData: {password: "{CH_READER_PASSWORD}"}
+deleteDatasources: []

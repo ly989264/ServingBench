@@ -1,0 +1,5 @@
+# 回退用：让 Grafana 删除 test-glm53 的面板二数据源。操作单附录 A 用它替换项目的 grafana/datasources.yaml。
+apiVersion: 1
+datasources: []
+deleteDatasources:
+  - {name: vllm-test-panel2-clickhouse-test-glm53, orgId: 1}
