@@ -1,0 +1,10 @@
+{
+  "cluster": "cluster-a",
+  "proxy_host": "10.1.0.20",
+  "instances": [
+    {"name": "P0", "role": "prefill", "url": "http://10.1.0.11:8000"},
+    {"name": "P1", "role": "prefill", "url": "http://10.1.0.12:8000"},
+    {"name": "D0", "role": "decode", "url": "http://10.1.0.31:8000"},
+    {"name": "D1", "role": "decode", "url": "http://10.1.0.31:8001"}
+  ]
+}
