@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""面板二 v4.3 线下场景核对（test-glm53，方案第 6 节 O1、O2、O4）。
+"""面板二 v4.3 线下场景核对（test-glm53）。
 
   python3 -I -S -B panel2_scene_check.py log <v1|v2|none> <P|D> <vLLM 日志文件> [...] [--since "MM-DD HH:MM:SS"]
       在 P、D 机器上执行：vLLM 日志中的 PD_DIAG_STARTUP 启动行（模型运行器、设备计时、D 的计时阶段）与补丁的异常。

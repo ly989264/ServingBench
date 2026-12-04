@@ -143,12 +143,12 @@ class Rules:
                             col=node.column, field=src.get("field", "duration_ns"), where=src.get("where") or {}, scale=scale, how="sum"))
             for name, spec in raw.get("request", {}).items():
                 if "ranges_until" in spec:
-                    # T84: the sum of the ranges that ended no later than "until", in ms (segtree.Tree checks the spec)
+                    # the sum of the ranges that ended no later than "until", in ms (segtree.Tree checks the spec)
                     out.setdefault((side, spec["event"]), []).append(dict(
                         col=name, field=None, until=spec["ranges_until"], where=spec.get("where") or {}, scale=1e-6, how="max"))
                     continue
                 if name.endswith("_mono_ns"):
-                    # T84: a monotonic clock reading, kept as the integer the record wrote (an interval subtracts two)
+                    # a monotonic clock reading, kept as the integer the record wrote (an interval subtracts two)
                     scale = None
                 else:
                     scale = 1000.0 if spec.get("unit") == "s" else (1e-6 if spec["field"].endswith("_ns") else None)
@@ -515,7 +515,7 @@ def fold(rules, side, rows):
     out["steps_rest"] = sum(v["steps_rest"] for v in l3)
     out["attempts"] = len({v["attempt_id"] for v in l3})
     out["lines"] = _arg_min((v["lines"], v["t0"]) for v in l3)
-    # T62: the side's steps (core_summary[request] members[].executions) added up over its attempts, for the step tables
+    # the side's steps (core_summary[request] members[].executions) added up over its attempts, for the step tables
     out["executions_total"] = _sum(v.get("executions") for v in l3) if "executions" in rules.req_numeric else None
     return out
 
@@ -534,7 +534,7 @@ def node_value(node, h):
         parts.append(h.get("e_" + node.column))
     for s in srcs:
         if "interval" in s:
-            # T84: two monotonic readings of the same side and attempt (request fields), less a request field in ms
+            # two monotonic readings of the same side and attempt (request fields), less a request field in ms
             iv = s["interval"]
             a, b = h.get(iv["from"]), h.get(iv["to"])
             if is_int(a) and is_int(b) and b >= a:
@@ -769,7 +769,7 @@ def build_doc(rules, req):
         "diag_level": {"p": side_level("prefill", s["p_instance"]), "d": side_level("decode", s["d_instance"])},
         "attempts": max((p or {}).get("attempts", 0), (d or {}).get("attempts", 0)),
         "missing": missing,
-        # T62: each side's start (its API server's earliest api_summary start) and steps, for the timeline and the
+        # each side's start (its API server's earliest api_summary start) and steps, for the timeline and the
         # step tables of the board
         "sides": {"p": {"start": iso_ms(s["p_ts"]) if s["p_ts"] is not None and s["p_instance"] else None,
                         "executions": (p or {}).get("executions_total")},
