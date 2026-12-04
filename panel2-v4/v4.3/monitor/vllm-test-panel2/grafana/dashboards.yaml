@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: vllm-test-panel2-test-glm53
+    type: file
+    folder: GLM-5.3-test
+    folderUid: <GLM-5.3-test 文件夹的 UID>    # 取自 /data/grafana/panels/grafana/folders.yaml
+    allowUiUpdates: false                    # 看板不能在网页上保存
+    updateIntervalSeconds: 10
+    options:
+      path: /data/grafana/panels/projects/vllm-test-panel2/clusters/test-glm53/boards

@@ -1,6 +1,8 @@
 # 内网现状：site/内网现状.md 的机器可读版，两者同时更新。
 # 状态时点 2026-12-01（面板整理第 0–5 步完成后）。监控机部分按整理包写出，待 monitor/probe/panels_probe.py 核对；
 # 节点部分为 2026-11-28 现场检测（site/check_site_state.py）。
+# glm53-0、glm53-1、glm53-2 的面板二 v4.3、glm53-1 旧面板二的卸载、glm53-1 面板一 Prometheus 改挂项目目录：
+# 2026-12-04 按上线操作单和操作说明第 14 节完成（用户告知），按操作单写出，不是现场检测。
 # 现场值都是占位符：<个人目录>、<监控机地址>、<P 机器地址>、<D 机器地址>、<proxy 机器地址>；查法见 site/内网现状.md 附录 A。
 # 需要示例地址时只用 10.1.x.x。
 #
@@ -10,15 +12,16 @@
 #   ports          每个集群的基址与各容器的主机端口
 #   clusters       每个集群一条
 #   naming_new     整理后新增集群的名称规则
-#   old_panel2     glm53-1 旧面板二
+#   panel2_online  glm53-0、glm53-1、glm53-2 的新面板二 v4.3
+#   old_panel2     glm53-1 旧面板二（已卸载）
 #   foreign        监控机上不属于面板部署的容器
 #   retired        已退役的旧工具与尚未清理的旧目录
 #   risks          风险
 #   unverified     仍未核实的事项
 
 schema_version: 3
-as_of: "2026-12-01"
-basis: "面板整理第 0–5 步完成；监控机部分待 panels_probe.py 核对；节点部分为 2026-11-28 现场检测"
+as_of: "2026-12-04"
+basis: "面板整理第 0–5 步完成；监控机部分待 panels_probe.py 核对；节点部分为 2026-11-28 现场检测；面板二 v4.3 上线与 glm53-1 旧面板二卸载为 2026-12-04 按上线操作单完成（用户告知）"
 
 monitor:
   arch: aarch64
@@ -26,7 +29,7 @@ monitor:
   panels_root: /data/grafana/panels
   tools_dir: /data/grafana/panels/tools
   credentials_file: "/root/.vllm-pd-grafana.env（权限 600）"
-  registry: "/root/.vllm-pd-clusters.json（只有 glm53-1 旧面板二的工具读取；新集群不登记）"
+  registry: "/root/.vllm-pd-clusters.json（glm53-1 旧面板二卸载后没有工具读取；新集群不登记）"
   docker_network: vllm-pd-monitor
   grafana:
     container: vllm-pd-grafana
@@ -47,32 +50,32 @@ monitor:
 projects:
   vllm-panel1:      {use: 线上集群的面板一, clusters: [dsv41-flash-1, dsv41-flash-2, dsv41-flash-3, dsv41-flash-4, dsv41-flash-5, glm53-0, glm53-1, glm53-2], port_bases: 18200-18990, panel1_version: v1.2}
   vllm-test-panel1: {use: 测试集群的面板一, clusters: [test-glm53], port_bases: 19000-19990, panel1_version: v1.2}
-  vllm-panel2:      {use: 线上集群的面板二, clusters: [], port_bases: 21000-21990}
+  vllm-panel2:      {use: 线上集群的面板二, clusters: [glm53-0, glm53-1, glm53-2], port_bases: 21000-21990, panel2_version: v4.3, see: panel2-v4/v4.3/}
   vllm-test-panel2: {use: 测试集群的面板二, clusters: [test-glm53], port_bases: 22000-22990, see: panel2-v4/}
   other-panel1:     {use: 其他组件的面板, boards: [pypto-test], port_bases: 20000-20990}
 
 ports:   # 面板一 Prometheus = 基址 + 2；已有集群沿用整理前的端口（2026-11-28 现场值，待 panels_probe.py 核对）
-  glm53-1:       {base: 18100, prometheus: 18102, old_panel2_clickhouse: 18100, old_panel2_puller_metrics: 18101}
+  glm53-1:       {base: 18100, prometheus: 18102, panel2_clickhouse: 21010, panel2_ingest_status: 21011}   # 旧面板二的 18100、18101 已随卸载停用
   dsv41-flash-1: {base: 18120, prometheus: 18122}
   dsv41-flash-2: {base: 18130, prometheus: 18132}
   dsv41-flash-3: {base: 18140, prometheus: 18142}
   dsv41-flash-4: {base: 18150, prometheus: 18152}
   dsv41-flash-5: {base: 18160, prometheus: 18162}
-  glm53-0:       {base: 18170, prometheus: 18172}
-  glm53-2:       {base: 18180, prometheus: 18182}
+  glm53-0:       {base: 18170, prometheus: 18172, panel2_clickhouse: 21000, panel2_ingest_status: 21001}
+  glm53-2:       {base: 18180, prometheus: 18182, panel2_clickhouse: 21020, panel2_ingest_status: 21021}
   test-glm53:    {base: 18190, prometheus: 18192, panel2_clickhouse: 18190, panel2_ingest_status: 18191}
   grafana: 3000
 
 clusters:
-  - {name: glm53-0, project: vllm-panel1, folder: GLM-5.3/glm53-0, online: true, panel1: v1.2, panel2: null, nodes: unverified}
-  - {name: glm53-1, project: vllm-panel1, folder: GLM-5.3/glm53-1, online: true, panel1: v1.2, panel2: "旧面板二 v3.4-extra-t53",
+  - {name: glm53-0, project: [vllm-panel1, vllm-panel2], folder: GLM-5.3/glm53-0, online: true, panel1: v1.2, panel2: v4.3, nodes: unverified}
+  - {name: glm53-1, project: [vllm-panel1, vllm-panel2], folder: GLM-5.3/glm53-1, online: true, panel1: v1.2, panel2: v4.3,
      nodes: "P 8 台 × 1 实例（TP16），D 4 台 × 16 实例（TP1）",
-     note: "Prometheus 仍挂载整理前目录 /data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus/"}
-  - {name: glm53-2, project: vllm-panel1, folder: GLM-5.3/glm53-2, online: true, panel1: v1.2, panel2: null, nodes: unverified}
+     note: "旧面板二 v3.4-extra-t53 已卸载；Prometheus 于 2026-12-04 改为挂载项目目录 projects/vllm-panel1/clusters/glm53-1/prometheus/"}
+  - {name: glm53-2, project: [vllm-panel1, vllm-panel2], folder: GLM-5.3/glm53-2, online: true, panel1: v1.2, panel2: v4.3, nodes: unverified}
   - {name: "dsv41-flash-N (N=1..5)", display_name: dsv4.1-flash-N, project: vllm-panel1, folder: dsv4.1-flash/dsv4.1-flash-N,
      online: true, panel1: v1.2, panel2: null, nodes: "P 4 台 × 2 实例、D 2 台 × 8 实例（面板一清单，未登录节点核对）"}
   - {name: test-glm53, project: [vllm-test-panel1, vllm-test-panel2], folder: GLM-5.3-test, online: false, panel1: v1.2,
-     panel2: "新面板二已部署到 test-glm53，见 panel2-v4/",
+     panel2: "新面板二已部署到 test-glm53，现装版本待核对，见 panel2-v4/",
      nodes: "P 1 台 × 1 实例（TP16），D 1 台 × 16 实例（TP1、DP16）；P 机器同时是 proxy 机器"}
   - {name: pypto-test, project: other-panel1, folder: pypto-test, kind: 其他组件的看板}
 
@@ -90,8 +93,33 @@ naming_new:   # 整理后新增的集群
   panel2_datasource: "<项目>-clickhouse-<集群>"
   panel2_data_dir: "/data/<项目>-clickhouse-<集群>/"
 
+panel2_online:   # glm53-0、glm53-1、glm53-2，按上线操作单写出
+  version: v4.3
+  as_of: "2026-12-04（按上线操作单完成，用户告知）"
+  scheme: "实例日志过滤器 → 实例缓冲区 → proxy 容器中的采集进程（9300）→ 监控机入库进程 → ClickHouse；不读取 proxy 的记录"
+  project_dir: /data/grafana/panels/projects/vllm-panel2
+  release_dir: /data/grafana/panels/releases/vllm-panel2/v4.3
+  containers: "vllm-panel2-clickhouse-<集群>、vllm-panel2-ingest-<集群>；任务 init-<集群>（容器 vllm-panel2-init-<集群>）、board-<集群>（run --rm）"
+  ports: "ClickHouse = 基址（21000、21010、21020）→8123；入库进程状态 = 基址 + 1"
+  clickhouse_data_dir: "/data/vllm-panel2-clickhouse-<集群>/"
+  tables: "库 vllm_pd：request_doc、status_doc（保留 30 天）、segment_def"
+  config_id: pd-diag-v4.3-glm53-2026-12-03a
+  dashboard: {uid: "vllm-panel2-request-<集群>", title: "面板二：请求时延拆解（P / D）（<集群>）", folder: "GLM-5.3/<集群>", managed_by: 预置文件}
+  datasource: {name_and_uid: "vllm-panel2-clickhouse-<集群>", managed_by: 预置文件}
+  alerting: none
+  node_dir: "/data/pd-diag-new（宿主机：发布包、release/v4.3/、<集群>.conf、node-v4.3/；容器内：conf/、backup-v4.3/；proxy 容器：fetcher/）"
+  containers_vllm: "新容器由旧容器的备份（glm53-0、glm53-2）或未打补丁的备份镜像（glm53-1）新建，装诊断补丁和 Mooncake 替换库 v4；旧容器保持运行，vLLM 已停止，保留用于回退"
+  model_runner: {glm53-1: V1, glm53-2: V1, glm53-0_D: V2, glm53-0_P: 待核对}
+  proxy: "不改动，不打 proxy 补丁；采集进程装在现有的 proxy 容器中"
+  rollback: "集群侧：上线操作单附录 B；监控机侧：附录 A"
+
 old_panel2:
   glm53-1:
+    state: "已卸载：2026-12-04 上线第 15 步（监控机）、第 17 步（各机器），用户告知；以下除 removed 外为卸载前 2026-11-28 的检测结果"
+    removed:
+      monitor: "两个容器删除，拉取程序停止；看板、数据源、告警标记段和规则文件删除；集群目录、拉取程序目录、重装残留和 test-glm53 整理前的面板二目录移到 /data/grafana/panels/backup/<日期时间>-old-panel2/（移动记录.txt）"
+      kept: "/data/clickhouse-glm53-1、Grafana 的 ClickHouse 插件、/root/.vllm-pd-clusters.json"
+      nodes: "/data/pd-diag/conf、/data/pd-diag/logs、/root/vllm-timing-node 移到 /data/pd-diag-old-panel2-<日期时间>/（移动记录.txt）"
     scheme: "节点写诊断文件 → 监控机拉取程序 → Vector → ClickHouse"
     version: v3.4-extra-t53
     dir: /data/grafana/vllm-pd-grafana-panel2/glm53-1/
@@ -120,10 +148,10 @@ retired:
     - "/data/grafana/tools/vllm-pd-panel1-update-1112/、vllm-pd-panel1-update-2/"
     - "/root/vllm-pd-boards/vars.sh"
   dirs:
-    - "/data/grafana/vllm-pd-grafana-panel1/<集群>/（glm53-1 的 prometheus/ 仍被挂载）"
+    - "/data/grafana/vllm-pd-grafana-panel1/<集群>/（glm53-1 的 prometheus/ 自 2026-12-04 不再被挂载）"
     - "/data/<个人目录>/vllm-pd-grafana-panel1/grafana/（整理前 Grafana 的预置文件目录和看板目录）"
-    - "/data/grafana/vllm-pd-grafana-panel2/glm53-1.leftover-20261127-172638/"
-  pending_check:   # 待 panels_probe.py 核对
+  moved_by_panel2_v43:   # 上线第 15 步移到 backup/<日期时间>-old-panel2/（test-glm53 的三项：当时仍在的）
+    - /data/grafana/vllm-pd-grafana-panel2/glm53-1.leftover-20261127-172638/
     - /data/grafana/vllm-pd-grafana-panel2/test-glm53/
     - /data/clickhouse-test-glm53/
     - /data/grafana/vllm-timing/test-glm53/
@@ -131,11 +159,10 @@ retired:
 risks:
   - "预置文件出错时 grafana_reload.py 失败，Grafana 重启时无法启动（恢复见 grafana/RECOVERY.md）"
   - "监控机上运行着 vLLM 推理容器：docker prune、重启 docker 会影响推理服务"
-  - "glm53-1 旧面板二的名字和端口靠部署脚本的默认规则推出，不写在 deploy.env"
-  - "glm53-1 的 Prometheus 不读项目目录中生成的 prometheus.yml，旧面板二卸载前改抓取目标要改整理前目录中的文件"
 
 unverified:
-  - "整理后的端口、文件夹与看板数量、test-glm53 整理前的面板二目录：待 panels_probe.py 核对"
+  - "整理后的端口、文件夹与看板数量：待 panels_probe.py 核对"
+  - "test-glm53 现装的新面板二版本；glm53-0 的 P 用 V1 还是 V2；第 11 节其余旧工具与旧目录是否已清理；backup/v4.3-vllm-panel2/ 是否保留：待核对"
   - "glm53-0、glm53-2 的机器数、P/D 实例布局、proxy 所在机器和诊断补丁基线"
   - "dsv41-flash-1 … 5 的机器布局（取自清单）"
   - "glm53-1 proxy 机器的 proxy 补丁版本"

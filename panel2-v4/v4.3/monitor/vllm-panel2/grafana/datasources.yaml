@@ -1,0 +1,24 @@
+apiVersion: 1
+datasources:
+  - name: vllm-panel2-clickhouse-glm53-0
+    uid: vllm-panel2-clickhouse-glm53-0
+    type: grafana-clickhouse-datasource
+    access: proxy
+    editable: false
+    jsonData: {host: vllm-panel2-clickhouse-glm53-0, port: 8123, protocol: http, username: vllm_reader, defaultDatabase: vllm_pd}
+    secureJsonData: {password: "{CH_READER_PASSWORD}"}
+  - name: vllm-panel2-clickhouse-glm53-1
+    uid: vllm-panel2-clickhouse-glm53-1
+    type: grafana-clickhouse-datasource
+    access: proxy
+    editable: false
+    jsonData: {host: vllm-panel2-clickhouse-glm53-1, port: 8123, protocol: http, username: vllm_reader, defaultDatabase: vllm_pd}
+    secureJsonData: {password: "{CH_READER_PASSWORD}"}
+  - name: vllm-panel2-clickhouse-glm53-2
+    uid: vllm-panel2-clickhouse-glm53-2
+    type: grafana-clickhouse-datasource
+    access: proxy
+    editable: false
+    jsonData: {host: vllm-panel2-clickhouse-glm53-2, port: 8123, protocol: http, username: vllm_reader, defaultDatabase: vllm_pd}
+    secureJsonData: {password: "{CH_READER_PASSWORD}"}
+deleteDatasources: []

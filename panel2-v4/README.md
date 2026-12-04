@@ -4,53 +4,68 @@
 
 | 集群 | 版本 | 状态 |
 |---|---|---|
-| test-glm53 | v4.2.1 | 已部署：监控机侧在项目 `vllm-test-panel2`，集群侧为诊断补丁、Mooncake 替换库 v4、节点文件和采集进程；监控机侧更新到 v4.2.3 待现场按增量更新操作单执行 |
-| glm53-0、glm53-1、glm53-2 | v4.2.3 | 待现场按上线操作单部署：诊断补丁装在由旧容器备份新建的容器中，监控机侧在项目 `vllm-panel2`；线上只用 role1 打过标记 `panel2-v4-online-<VERSION>` 的版本 |
+| test-glm53 | v4.2.1（现装版本待核对） | 已部署：监控机侧在项目 `vllm-test-panel2`，集群侧为诊断补丁、Mooncake 替换库 v4、节点文件和采集进程；监控机侧更新到 v4.2.3 待现场按增量更新操作单执行 |
+| glm53-0、glm53-1、glm53-2 | v4.3 | 已上线（2026-12-04 按上线操作单完成，用户告知）：诊断补丁装在新建的 vLLM 容器中，旧容器保留用于回退；监控机侧在项目 `vllm-panel2`；glm53-1 的旧面板二已按上线第 15、17 步卸载。线上只用 role1 打过标记 `panel2-v4-online-<VERSION>` 的版本 |
 
-v4.2 起的源码在 [`v4.2/`](v4.2/)，本节和第 1–4 节说明它。本目录中 `v4.2/` 以外的文件和第 5 节是上一版 v4.0-extra（集群目录与注册表方式），已被 v4.2 取代，只作参考，不再用于部署。
+v4.3 的源码在 [`v4.3/`](v4.3/)，本节和第 1–4 节说明它。[`v4.2/`](v4.2/) 是 v4.2、v4.2.1、v4.2.3，已被 v4.3 取代；test-glm53 现有部署的操作单仍在其中（第 4 节）。本目录中 `v4.2/`、`v4.3/` 以外的文件和第 5 节是 v4.0-extra（集群目录与注册表方式），已被 v4.2 取代，只作参考，不再用于部署。
 
-## 1. v4.2 的组成
+## 1. v4.3 的组成
 
-诊断记录的传输路径与接口不变：各 vLLM 实例的日志过滤器把诊断记录留在实例内存中的缓冲区里；proxy 容器中的采集进程读取各实例和 proxy 的记录，合成请求文档，经接口一（`pd_diag/v1`，端口 9300）提供；监控机上的入库进程读取文档写进 ClickHouse，生成看板任务按库中的段定义写出看板文件，由 Grafana 的预置文件读取。
+诊断记录的传输路径与接口一不变：各 vLLM 实例的日志过滤器把诊断记录留在实例内存中的缓冲区里；proxy 容器中的采集进程读取各实例的记录，合成请求文档，经接口一（`pd_diag/v1`，端口 9300）提供；监控机上的入库进程读取文档写进 ClickHouse，生成看板任务按库中的段定义写出看板文件，由 Grafana 的预置文件读取。v4.3 不读取 proxy 的记录，请求文档按 `no_proxy` 写出。集群各机器和各容器只使用目录 `/data/pd-diag-new`。
 
-| 目录或文件（`v4.2/` 下） | 运行位置 | 作用 |
+| 目录或文件（`v4.3/` 下） | 运行位置 | 作用 |
 |---|---|---|
 | `vllm-pd-grafana-panel2/ingest/pd_ingest.py` | 监控机，项目 compose 的服务 `ingest-<集群>`、`init-<集群>` | 入库进程；建表任务 |
 | `vllm-pd-grafana-panel2/scripts/generate.py`、`segdef.py`、`board_names.py`，`grafana/board_style.json` | 监控机，一次性任务 `board-<集群>` | 按库中的段定义写出看板文件 |
-| `vllm-pd-grafana-panel2/scripts/fill_cluster.py` | 监控机 | 新增集群时填写项目文件：版本与镜像、采集进程地址、文件夹 UID、三个 ClickHouse 口令；只改本集群的数据源和看板提供者，注释行不写入口令 |
+| `vllm-pd-grafana-panel2/scripts/fill_cluster.py` | 监控机 | 新增集群时填写项目文件：版本与镜像、采集进程地址、文件夹 UID、三个 ClickHouse 口令 |
 | `vllm-pd-grafana-panel2/clickhouse/` | 监控机 | 表结构 `schema.sql`、两个账号的模板 `users.sql`、服务配置 `config.d/` |
-| `monitor/vllm-test-panel2/` | 监控机 `/data/grafana/panels/projects/vllm-test-panel2/` | test-glm53 的项目文件：`compose.yaml`、`env.example`、Grafana 预置文件、`clusters/test-glm53/` 的配置模板（口令为占位符，由 `fill_cluster.py` 填写） |
-| `monitor/vllm-panel2/` | 监控机 `/data/grafana/panels/projects/vllm-panel2/` | glm53-0、glm53-1、glm53-2 的项目文件，结构同上，每个集群一个 `clusters/<集群>/` |
-| `monitor/rollback/`、`monitor/rollback-vllm-panel2/` | 监控机 | 回退时恢复的预置文件，分别用于 `vllm-test-panel2` 和 `vllm-panel2` |
-| `monitor/panel2_check.py` | 监控机宿主机 | 检查脚本：部署和更新各步的只读核对，可同时核对一个项目中的多个集群 |
-| `site/pd_diag_node.py`、`site/lib/node_agent.py`、`site/node.conf.example` | 集群每台机器的宿主机 | 集群侧脚本：`precheck`、`shared`、`install`、`start-fetcher`、`stop-fetcher`、`check`、`rollback`、`update-segments`；在各 vLLM 容器中由 `node_agent.py` 执行安装与还原 |
-| `vllm-pd-grafana-panel2/node/`、`vllm-pd-grafana-panel2/profiles/glm53/segments.json` | 各 vLLM 容器 `/data/pd-diag/conf/` | 节点文件：日志过滤器、日志配置、段定义 |
-| `pd-diag-fetcher/` | proxy 容器 `/data/pd-diag/fetcher/` | 采集进程及其检查脚本 `fetcher_check.py`；`interface/pd_diag_v1/` 与仓库根目录 `interface/pd_diag_v1/` 相同 |
-| `functest/` | 集群各机器、监控机的宿主机 | 功能测试 `panel2_functest.py` 和说明；P 侧 KV 读取段的逐层只读核对 `panel2_pload_check.py` 和说明 |
-| `link-probe/` | 监控机、各集群 proxy 所在机器的宿主机 | 链路探测脚本：部署前核对网络连通，以及请求速率、代理设置和可用内存 |
-| `site/panel2_patch_precheck.py`、`site/集群侧补丁提前检查使用说明.zh-CN.md` | glm53-0、glm53-1、glm53-2 每台机器的宿主机 | 集群侧补丁提前检查：上线之前只读核对现有的 vLLM 容器或备份镜像，判定由发布包中 `pd_diag_node.py` 的 `precheck` 函数完成 |
-| `site/glm53_面板二v4.2.3上线操作单.zh-CN.md`、`site/old_panel2_cleanup.py` | — | glm53-0、glm53-1、glm53-2 以新建容器方式部署 v4.2.3 的操作单；卸载 glm53-1 旧面板二的清理脚本（含回退时移回节点侧目录的 `node restore`） |
-| `site/test-glm53_面板二部署操作单.zh-CN.md` | — | test-glm53 全新部署 v4.2.1 的操作单 |
-| `site/test-glm53_面板二v4.2到v4.2.1增量更新操作单.zh-CN.md` | — | 已部署 v4.2 的 test-glm53 不停机更新到 v4.2.1 的操作单 |
-| `site/test-glm53_面板二v4.2.1到v4.2.3增量更新操作单.zh-CN.md` | — | 已部署 v4.2.1 的 test-glm53 不停机更新到 v4.2.3 的操作单（只改监控机侧的看板） |
-| `tests/v42/make_panel2_release.sh` | 开发机 | 生成发布包 |
+| `monitor/vllm-panel2/` | 监控机 `/data/grafana/panels/projects/vllm-panel2/` | glm53-0、glm53-1、glm53-2 的项目文件：`compose.yaml`、`env.example`、Grafana 预置文件、每个集群一个 `clusters/<集群>/`（口令为占位符，由 `fill_cluster.py` 填写） |
+| `monitor/vllm-test-panel2/` | 监控机 `/data/grafana/panels/projects/vllm-test-panel2/` | test-glm53 的项目文件，结构同上 |
+| `monitor/rollback-vllm-panel2/`、`monitor/rollback/` | 监控机 | 回退时恢复的数据源预置文件，分别用于 `vllm-panel2` 和 `vllm-test-panel2` |
+| `monitor/panel2_check.py` | 监控机宿主机 | 检查脚本：部署各步的只读核对，可同时核对一个项目中的多个集群 |
+| `site/pd_diag_node.py`、`site/lib/node_agent.py`、`site/node.conf.example` | 集群每台机器的宿主机 | 集群侧脚本：`check-package`、`check-conf`、`precheck`、`shared`、`install`、`start-fetcher`、`stop-fetcher`、`check`、`rollback`、`verify-restored`、`update-segments`；在各 vLLM 容器中由 `node_agent.py` 执行安装与还原；安装状态、备份和日志在 `/data/pd-diag-new/node-v4.3/` |
+| `vllm-pd-grafana-panel2/node/`、`vllm-pd-grafana-panel2/profiles/glm53/segments.json` | 各 vLLM 容器 `/data/pd-diag-new/conf/` | 节点文件：日志过滤器、日志配置、段定义 |
+| `pd-diag-fetcher/` | proxy 容器 `/data/pd-diag-new/fetcher/` | 采集进程及其检查脚本 `fetcher_check.py`；`interface/pd_diag_v1/` 是接口一规范的副本，采集进程目录一行写 `/data/pd-diag-new/fetcher/`，其余与仓库根目录 `interface/pd_diag_v1/` 相同 |
+| `functest/` | 集群各机器、监控机的宿主机 | 功能测试 `panel2_functest.py`；P 侧 KV 读取段的逐层只读核对 `panel2_pload_check.py` 和说明；模型运行器与设备计时的只读核对 `panel2_scene_check.py`（test-glm53 线下测试用） |
+| `link-probe/` | 监控机、各集群 proxy 所在机器的宿主机 | 链路探测脚本：部署前核对网络连通和代理设置 |
+| `env-probe/` | 监控机 `/root/panel2-env-probe/` | 环境探测脚本：经 SSH 只读核对各机器、各容器的 `/data/pd-diag-new` 与启动文件，以及监控机的项目、端口和容器名 |
+| `batch/` | 监控机 `/root/panel2-batch/` | 批量执行工具：按集群配置文件经 SSH 对集群各机器分发文件（`push`）或执行同一条宿主机命令（`run`）；用于 glm53-1、glm53-2 |
+| `patch-precheck/` | glm53-0、glm53-1、glm53-2 每台机器的宿主机 | 集群侧补丁提前检查：上线之前只读核对未打补丁的 vLLM 容器或镜像，按 vLLM、vllm-ascend、Mooncake 三个组件判定，判定由发布包中 `pd_diag_node.py` 的 `precheck` 函数完成 |
+| `local-check/` | 集群每台机器的宿主机 | 不能经 SSH 登录各机器时的本机检查：环境探测脚本（`--local`）与补丁提前检查脚本（`--conf`、`--image-map`），与 `env-probe/`、`patch-precheck/` 中的同名文件相同 |
+| `site/glm53_面板二v4.3上线操作单.zh-CN.md`、`site/old_panel2_cleanup.py` | — | glm53-0、glm53-1、glm53-2 以新建容器方式上线 v4.3 的操作单（24 步）；卸载 glm53-1 旧面板二的清理脚本 |
+| `site/test-glm53_面板二v4.3线下测试操作单.zh-CN.md` | — | test-glm53 由未打补丁的容器安装 v4.3 的操作单：V1、V2 两种模型运行器各安装一次，P 侧 KV 读取段的逐层核对 |
+| `tests/v43/make_panel2_release.sh` | 开发机 | 生成发布包 |
 
-不在本仓库的部分：诊断补丁（vLLM、vllm-ascend、Mooncake 连接器）及其预检、Mooncake 替换库 v4 及换库前核对脚本、proxy 补丁、运行镜像。
+不在本仓库的部分：诊断补丁（vLLM、vllm-ascend、Mooncake 连接器）及其预检、Mooncake 替换库 v4 及换库前核对脚本、运行镜像。v4.3 不使用 proxy 补丁。
 
 ## 2. 生成发布包
 
-仓库只放源码，不放发布包和镜像。发布包 `panel2-<版本>.tar` 由 `make_panel2_release.sh` 从 `v4.2/` 生成：
+仓库只放源码，不放发布包和镜像。发布包 `panel2-<版本>.tar` 由 `make_panel2_release.sh` 从 `v4.3/` 生成：
 
 ```bash
-bash panel2-v4/v4.2/tests/v42/make_panel2_release.sh <诊断补丁目录> <Mooncake 替换库 libmooncake_store.so> <mooncake_precheck.py> <空的输出目录> v4.2.3
+bash panel2-v4/v4.3/tests/v43/make_panel2_release.sh <诊断补丁目录> <Mooncake 替换库 libmooncake_store.so> <mooncake_precheck.py> <空的输出目录> v4.3
 ```
 
 - 诊断补丁目录须带它自己的 `SHA256SUMS`，脚本先核对。
-- 输出 `<输出目录>/panel2-v4.2.3.tar` 和 `.sha256`；包内为一个目录 `v4.2.3/`，文件属主为 root:root：监控机侧程序、`MANIFEST.txt`、`SHA256SUMS`，以及集群侧材料 `cluster/`（集群侧脚本、诊断补丁、Mooncake 替换库、节点文件、采集进程和 `cluster/SHA256SUMS`）。
+- 输出 `<输出目录>/panel2-v4.3.tar` 和 `.sha256`；包内为一个目录 `v4.3/`，文件属主为 root:root：监控机侧程序、`MANIFEST.txt`、`SHA256SUMS`，以及集群侧材料 `cluster/`（集群侧脚本、诊断补丁、Mooncake 替换库、节点文件、采集进程和 `cluster/SHA256SUMS`）。
+- 集群各机器解到 `/data/pd-diag-new/release/v4.3/`；监控机解到 `/data/grafana/panels/releases/<项目>/v4.3/`，由项目的容器以只读方式挂载为 `/app`。
 - 监控机的运行镜像为 `clickhouse/clickhouse-server:26.8.36.3` 和 `python:3.12.16-slim`，离线导入。
-- 本仓库中的源码与现场使用的 v4.2.3 发布包只在注释和两个程序的命令行说明文字上不同，程序逻辑相同；由本仓库生成的发布包 sha256 与现场发布包不同。
+- 本仓库中的源码与现场使用的 v4.3 发布包只在注释和两个程序（采集进程、入库进程）的命令行说明文字上不同，程序逻辑相同；`pd-diag-fetcher/interface/pd_diag_v1/SHA256SUMS` 中接口一规范的一行改为与规范文件一致（发布包中这一行没有随规范更新）。由本仓库生成的发布包 sha256 与现场发布包不同。
+- `functest/panel2_scene_check.py` 与现场使用的同名脚本只在文件头的说明文字上不同。
 
 ## 3. 各版本的改动
+
+### v4.3 相对 v4.2.3
+
+- 诊断补丁同时支持 vLLM 的 V1、V2 两种模型运行器：glm53-1、glm53-2 使用 V1，glm53-0 的 D 使用 V2。段定义 `segments.json` 增加两项累计，在 V2 的 sample 记录中取 D 的 submit 和 lm_head；段的名单不变，段定义版本 `config_id` 为 `pd-diag-v4.3-glm53-2026-12-03a`。集群以后改用另一种模型运行器时，ClickHouse 和看板不需要重装。
+- 读取任务记录的字段白名单：vLLM 诊断补丁写出读取任务（`pool_task`，`operation=load`）的记录时保留 Mooncake 读取调用的时长 `associated_stages.backend_mooncake_get.duration_ns`，P 侧 start_load_kv 及其下的 submit、wait_for_transfer 有值。
+- 集群各机器和各容器只使用 `/data/pd-diag-new`（发布包、集群配置文件、节点文件、安装状态与备份、采集进程），不读写旧面板二的 `/data/pd-diag`。启动文件中要加入的两行 export 指向 `/data/pd-diag-new/conf/`。
+- 不修改 proxy：不打 proxy 补丁；`install` 写出的采集进程配置 `fetcher.json` 中 `proxy_source.enabled` 为 `false`，请求文档按 `no_proxy` 写出。看板不显示 P 侧 api 网关和 P、D 的 LB proxy 各段，P、D「其他」一行的口径不变。
+- 集群侧脚本：`install` 不读写、不备份启动文件；`precheck`、`check` 对启动文件中的 export 只打 `INFO` 提示，不计入结果；新增只读子命令 `verify-restored`，核对还原后各文件与安装之前一致；`check` 打印「proxy 来源：关」。
+- 新增环境探测脚本（`env-probe/`）和批量执行工具（`batch/`）。补丁提前检查按组件判定，识别已装 v4.2.x 的容器，可按集群配置文件选取本机的容器或镜像（`patch-precheck/`、`local-check/`）。
+- 链路探测脚本不再核对请求速率和可用内存。
+- 上线操作单为 24 步：glm53-0 的集群侧命令在各机器本地执行；glm53-1、glm53-2 可在监控机上用批量执行工具执行。
+- 入库进程、ClickHouse 表结构不变。没有改表的固定列；接口二主版本不变；接口一主版本不变。
 
 ### v4.2.3 相对 v4.2.2
 
@@ -86,16 +101,30 @@ bash panel2-v4/v4.2/tests/v42/make_panel2_release.sh <诊断补丁目录> <Moonc
 
 | 场景 | 操作单 |
 |---|---|
-| test-glm53 全新部署 | `v4.2/site/test-glm53_面板二部署操作单.zh-CN.md` |
+| glm53-0、glm53-1、glm53-2 以新建容器方式上线 v4.3（含卸载 glm53-1 的旧面板二） | `v4.3/site/glm53_面板二v4.3上线操作单.zh-CN.md` |
+| 上线之前核对环境：各机器与容器的 `/data/pd-diag-new`、启动文件，监控机的项目、端口和容器名 | `v4.3/env-probe/使用说明.zh-CN.md` |
+| 部署前核对网络连通和代理设置 | `v4.3/link-probe/使用说明.zh-CN.md` |
+| 上线之前提前核对集群侧补丁（vLLM、vllm-ascend、Mooncake） | `v4.3/patch-precheck/使用说明.zh-CN.md` |
+| 不能经 SSH 登录各机器时，在每台机器上本机执行环境探测和补丁提前检查 | `v4.3/local-check/使用说明.zh-CN.md` |
+| 在监控机上批量执行 glm53-1、glm53-2 各机器的命令 | `v4.3/batch/使用说明.zh-CN.md` |
+| test-glm53 由未打补丁的容器安装 v4.3 | `v4.3/site/test-glm53_面板二v4.3线下测试操作单.zh-CN.md` |
+| P 侧 wait_for_transfer 为空时的逐层核对 | `v4.3/functest/P侧读取段核对使用说明.zh-CN.md` |
+| test-glm53 全新部署 v4.2.1 | `v4.2/site/test-glm53_面板二部署操作单.zh-CN.md` |
 | test-glm53 由 v4.2 更新到 v4.2.1 | `v4.2/site/test-glm53_面板二v4.2到v4.2.1增量更新操作单.zh-CN.md` |
-| 部署或更新后的功能测试 | `v4.2/functest/test-glm53_面板二功能测试说明.zh-CN.md` |
 | test-glm53 由 v4.2.1 更新到 v4.2.3 | `v4.2/site/test-glm53_面板二v4.2.1到v4.2.3增量更新操作单.zh-CN.md` |
-| P 侧 wait_for_transfer 为空时的逐层核对 | `v4.2/functest/P侧读取段核对说明.zh-CN.md` |
-| glm53-0、glm53-1、glm53-2 以新建容器方式部署 v4.2.3（含卸载 glm53-1 的旧面板二） | `v4.2/site/glm53_面板二v4.2.3上线操作单.zh-CN.md` |
-| 部署前核对网络连通、请求速率、代理设置和可用内存 | `v4.2/link-probe/使用说明.zh-CN.md` |
-| 上线之前提前核对集群侧补丁（vLLM、vllm-ascend、Mooncake） | `v4.2/site/集群侧补丁提前检查使用说明.zh-CN.md` |
+| v4.2.x 部署或更新后的功能测试 | `v4.2/functest/test-glm53_面板二功能测试说明.zh-CN.md` |
 
-操作单中的「材料」指由第 2 节生成的发布包和本仓库中的 `panel2_check.py`、`functest/`；上线操作单另有 `link-probe/`、`old_panel2_cleanup.py` 和 `monitor/vllm-panel2/`。
+v4.3 两份操作单中的「材料」按下表对应到本仓库的文件；发布包由第 2 节生成。
+
+| 操作单中的材料 | 本仓库中的位置（`v4.3/` 下） |
+|---|---|
+| `监控机/panel2_check.py`、`panel2_check.py` | `monitor/panel2_check.py` |
+| `监控机/vllm-panel2/`、`监控机/rollback/` | `monitor/vllm-panel2/`、`monitor/rollback-vllm-panel2/` |
+| `vllm-test-panel2/`、`rollback/`（线下测试操作单） | `monitor/vllm-test-panel2/`、`monitor/rollback/` |
+| `panel2_functest.py`、`panel2_pload_check.py`、`panel2_scene_check.py` | `functest/` |
+| `panel2_link_probe.py` | `link-probe/` |
+| `old_panel2_cleanup.py` | `site/old_panel2_cleanup.py` |
+| `环境探测/`、`批量工具/`、`补丁提前检查/`、`本机检查/` | `env-probe/`、`batch/`、`patch-precheck/`、`local-check/` |
 
 ## 5. 附：v4.0-extra 的说明（已被 v4.2 取代）
 
