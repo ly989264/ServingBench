@@ -75,7 +75,7 @@ clusters:
   - {name: "dsv41-flash-N (N=1..5)", display_name: dsv4.1-flash-N, project: vllm-panel1, folder: dsv4.1-flash/dsv4.1-flash-N,
      online: true, panel1: v1.2, panel2: null, nodes: "P 4 台 × 2 实例、D 2 台 × 8 实例（面板一清单，未登录节点核对）"}
   - {name: test-glm53, project: [vllm-test-panel1, vllm-test-panel2], folder: GLM-5.3-test, online: false, panel1: v1.2,
-     panel2: "新面板二已部署到 test-glm53，见 panel2-v4/",
+     panel2: "新面板二已部署到 test-glm53，现装版本待核对，见 panel2-v4/",
      nodes: "P 1 台 × 1 实例（TP16），D 1 台 × 16 实例（TP1、DP16）；P 机器同时是 proxy 机器"}
   - {name: pypto-test, project: other-panel1, folder: pypto-test, kind: 其他组件的看板}
 
@@ -109,7 +109,7 @@ panel2_online:   # glm53-0、glm53-1、glm53-2，按上线操作单写出
   alerting: none
   node_dir: "/data/pd-diag-new（宿主机：发布包、release/v4.3/、<集群>.conf、node-v4.3/；容器内：conf/、backup-v4.3/；proxy 容器：fetcher/）"
   containers_vllm: "新容器由旧容器的备份（glm53-0、glm53-2）或未打补丁的备份镜像（glm53-1）新建，装诊断补丁和 Mooncake 替换库 v4；旧容器保持运行，vLLM 已停止，保留用于回退"
-  model_runner: {glm53-1: V1, glm53-2: V1, glm53-0_D: V2}
+  model_runner: {glm53-1: V1, glm53-2: V1, glm53-0_D: V2, glm53-0_P: 待核对}
   proxy: "不改动，不打 proxy 补丁；采集进程装在现有的 proxy 容器中"
   rollback: "集群侧：上线操作单附录 B；监控机侧：附录 A"
 
@@ -119,7 +119,7 @@ old_panel2:
     removed:
       monitor: "两个容器删除，拉取程序停止；看板、数据源、告警标记段和规则文件删除；集群目录、拉取程序目录、重装残留和 test-glm53 整理前的面板二目录移到 /data/grafana/panels/backup/<日期时间>-old-panel2/（移动记录.txt）"
       kept: "/data/clickhouse-glm53-1、Grafana 的 ClickHouse 插件、/root/.vllm-pd-clusters.json"
-      nodes: "/data/pd-diag/conf、/data/pd-diag/logs、/root/vllm-timing-node 移到 /data/pd-diag-old-panel2-<日期时间>/（/root 与 /data 不在同一文件系统时 /root/vllm-timing-node 移到 /root/pd-diag-old-panel2-<日期时间>/）"
+      nodes: "/data/pd-diag/conf、/data/pd-diag/logs、/root/vllm-timing-node 移到 /data/pd-diag-old-panel2-<日期时间>/（移动记录.txt）"
     scheme: "节点写诊断文件 → 监控机拉取程序 → Vector → ClickHouse"
     version: v3.4-extra-t53
     dir: /data/grafana/vllm-pd-grafana-panel2/glm53-1/
@@ -161,7 +161,8 @@ risks:
   - "监控机上运行着 vLLM 推理容器：docker prune、重启 docker 会影响推理服务"
 
 unverified:
-  - "整理后的端口、文件夹与看板数量、test-glm53 整理前的面板二目录：待 panels_probe.py 核对"
+  - "整理后的端口、文件夹与看板数量：待 panels_probe.py 核对"
+  - "test-glm53 现装的新面板二版本；glm53-0 的 P 用 V1 还是 V2；第 11 节其余旧工具与旧目录是否已清理；backup/v4.3-vllm-panel2/ 是否保留：待核对"
   - "glm53-0、glm53-2 的机器数、P/D 实例布局、proxy 所在机器和诊断补丁基线"
   - "dsv41-flash-1 … 5 的机器布局（取自清单）"
   - "glm53-1 proxy 机器的 proxy 补丁版本"

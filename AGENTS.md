@@ -43,7 +43,7 @@
 | 看板标题 | 「vLLM 服务侧监控面板 …」「vLLM 请求侧拆解面板」 | 不以「vLLM 服务侧监控面板」开头，不与两种面板二标题相同 | 部署包生成的标题 |
 | Grafana 文件夹 | `GLM-5.3`、`dsv4.1-flash` 及其子文件夹；全部文件夹写在 `grafana/folders.yaml` | 自己的顶层文件夹，名称不与已有的顶层文件夹相同，由 role1 加入 `folders.yaml` | `GLM-5.3-test` |
 | 端口 | 已有集群沿用 18100–18192 中的原端口；新增集群用项目的端口段：`vllm-panel1` 18200–18990、`vllm-test-panel1` 19000–19990、`vllm-panel2` 21000–21990、`vllm-test-panel2` 22000–22990 | `other-panel1` 的端口段 20000–20990，每个集群 10 个，用 `tools/port_check.py` 确认空闲 | 18190–18199 |
-| 注册表 | 不再使用：`/root/.vllm-pd-clusters.json` 只有 glm53-1 旧面板二的工具读取，新集群不登记 | 不写 `/root/.vllm-pd-clusters.json` | 不写 `/root/.vllm-pd-clusters.json` |
+| 注册表 | 不再使用：glm53-1 旧面板二卸载后没有工具读取 `/root/.vllm-pd-clusters.json`，新集群不登记 | 不写 `/root/.vllm-pd-clusters.json` | 不写 `/root/.vllm-pd-clusters.json` |
 
 ## 5. 危险命令
 
@@ -56,11 +56,10 @@ role1 执行前先做只读核对；role2、role3 不执行。
 | 往 `grafana/provisioning/` 放文件；预置文件改错后不恢复；含口令的数据源文件权限改为 600 | 全部数据源或提供者的重新加载失败，Grafana 重启时无法启动 |
 | 插件尚未安装时执行 `bin/grafana_plugin.sh`；`bin/monitor_down.sh --last` | 重启共用 Grafana；`--last` 还卸载线上面板二所用的 ClickHouse 插件 |
 | 注册表中没有其他面板二集群时执行 `bin/panel2_cluster.sh remove` | 自动加 `--last`，后果同上 |
-| 手工修改 `/root/.vllm-pd-clusters.json` | glm53-1 旧面板二的工具读错 |
 | 执行已退役的旧面板一工具 `panel1_cluster.sh`、`panel1_upgrade.py`、`arrange_boards.py` | 看板已由预置文件管理，经接口写入被拒绝；可能改动面板一 Prometheus 和文件夹 |
 | `tools/migrate.py` 的任一子命令 | 整理已完成；重跑会改动预置文件、容器和文件夹 |
 | `migrate_deploy_env.sh` 的任一子命令 | 迁移线上面板二；`drop-old-tables` 不可恢复 |
-| 改动 `/data/clickhouse-glm53-1`、`/data/grafana/vllm-timing/`、`/data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus/`、节点的 `/data/pd-diag/` | 线上面板二、glm53-1 面板一或其告警失效 |
+| 改动 `/data/vllm-panel2-clickhouse-<集群>/`、节点和容器中的 `/data/pd-diag-new/`、`/data/grafana/vllm-pd-grafana-panel1/glm53-1/prometheus/`；删除 `/data/clickhouse-glm53-1` 和旧面板二卸载时移出的目录（`backup/<日期时间>-old-panel2/`、glm53-1 节点的 `/data/pd-diag-old-panel2-<日期时间>/`） | 线上面板二、glm53-1 面板一或其告警失效；旧面板二的数据和回退所需的目录丢失 |
 | 经 Grafana API 删除或移动不属于自己的看板、数据源、文件夹 | 线上看板丢失 |
 
 ## 6. 交付方式
