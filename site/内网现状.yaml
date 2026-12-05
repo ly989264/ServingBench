@@ -104,7 +104,7 @@ panel2_online:   # glm53-0、glm53-1、glm53-2，按上线操作单写出
   clickhouse_data_dir: "/data/vllm-panel2-clickhouse-<集群>/"
   tables: "库 vllm_pd：request_doc、status_doc（保留 30 天）、segment_def"
   config_id: pd-diag-v4.3-glm53-2026-12-03a
-  dashboard: {uid: "vllm-panel2-request-<集群>", title: "面板二：请求时延拆解（P / D）（<集群>）", folder: "GLM-5.3/<集群>", managed_by: 预置文件}
+  dashboard: {uid: "vllm-panel2-request-<集群>", title: "vLLM 请求时延拆解（<集群>）", title_before: "面板二：请求时延拆解（P / D）（<集群>）", title_change: 按看板标题修改操作单，执行情况待核对, folder: "GLM-5.3/<集群>", managed_by: 预置文件}
   datasource: {name_and_uid: "vllm-panel2-clickhouse-<集群>", managed_by: 预置文件}
   alerting: none
   node_dir: "/data/pd-diag-new（宿主机：发布包、release/v4.3/、<集群>.conf、node-v4.3/；容器内：conf/、backup-v4.3/；proxy 容器：fetcher/）"

@@ -33,6 +33,7 @@ v4.3 的源码在 [`v4.3/`](v4.3/)，本节和第 1–4 节说明它。[`v4.2/`]
 | `patch-precheck/` | glm53-0、glm53-1、glm53-2 每台机器的宿主机 | 集群侧补丁提前检查：上线之前只读核对未打补丁的 vLLM 容器或镜像，按 vLLM、vllm-ascend、Mooncake 三个组件判定，判定由发布包中 `pd_diag_node.py` 的 `precheck` 函数完成 |
 | `local-check/` | 集群每台机器的宿主机 | 不能经 SSH 登录各机器时的本机检查：环境探测脚本（`--local`）与补丁提前检查脚本（`--conf`、`--image-map`），与 `env-probe/`、`patch-precheck/` 中的同名文件相同 |
 | `site/glm53_面板二v4.3上线操作单.zh-CN.md`、`site/old_panel2_cleanup.py` | — | glm53-0、glm53-1、glm53-2 以新建容器方式上线 v4.3 的操作单（24 步）；卸载 glm53-1 旧面板二的清理脚本 |
+| `site/glm53_面板二v4.3看板标题修改操作单.zh-CN.md` | — | glm53-0、glm53-1、glm53-2 已上线看板的标题由「面板二：请求时延拆解（P / D）（<集群>）」改为「vLLM 请求时延拆解（<集群>）」的操作单（6 步，只在监控机上执行；项目中已有 dsv4.1 集群目录时，一并修改其看板生成设置文件中的标题行） |
 | `site/test-glm53_面板二v4.3线下测试操作单.zh-CN.md` | — | test-glm53 由未打补丁的容器安装 v4.3 的操作单：V1、V2 两种模型运行器各安装一次，P 侧 KV 读取段的逐层核对 |
 | `tests/v43/make_panel2_release.sh` | 开发机 | 生成发布包 |
 
@@ -102,6 +103,7 @@ bash panel2-v4/v4.3/tests/v43/make_panel2_release.sh <诊断补丁目录> <Moonc
 | 场景 | 操作单 |
 |---|---|
 | glm53-0、glm53-1、glm53-2 以新建容器方式上线 v4.3（含卸载 glm53-1 的旧面板二） | `v4.3/site/glm53_面板二v4.3上线操作单.zh-CN.md` |
+| glm53-0、glm53-1、glm53-2 已上线看板的标题修改 | `v4.3/site/glm53_面板二v4.3看板标题修改操作单.zh-CN.md` |
 | 上线之前核对环境：各机器与容器的 `/data/pd-diag-new`、启动文件，监控机的项目、端口和容器名 | `v4.3/env-probe/使用说明.zh-CN.md` |
 | 部署前核对网络连通和代理设置 | `v4.3/link-probe/使用说明.zh-CN.md` |
 | 上线之前提前核对集群侧补丁（vLLM、vllm-ascend、Mooncake） | `v4.3/patch-precheck/使用说明.zh-CN.md` |

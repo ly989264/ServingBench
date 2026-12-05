@@ -1103,7 +1103,7 @@ python3 /root/panel2-v4.3/panel2_check.py board /data/grafana/panels/projects/vl
 python3 /root/panel2-v4.3/panel2_check.py data /data/grafana/panels/projects/vllm-panel2 <集群名>
 ```
 
-**现象。** 最后一行应为 `RESULT: OK`。文件夹 `GLM-5.3/<集群名>` 中出现看板「面板二：请求时延拆解（P / D）（<集群名>）」，有采集进程启动以来的数据。看板不显示 P 侧 api 网关和 P、D 的 LB proxy 各段（附录 E 第 1 条）。
+**现象。** 最后一行应为 `RESULT: OK`。文件夹 `GLM-5.3/<集群名>` 中出现看板「vLLM 请求时延拆解（<集群名>）」，有采集进程启动以来的数据。看板不显示 P 侧 api 网关和 P、D 的 LB proxy 各段（附录 E 第 1 条）。
 
 **回退。** 监控机侧不需要逐个集群回退：该集群切回旧容器（附录 B）之后，它的入库进程按间隔重试，看板不再有新数据。要从监控机上撤下新面板二时按附录 A。
 
