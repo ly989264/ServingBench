@@ -6,6 +6,7 @@
 |---|---|---|
 | test-glm53 | v4.2.1（现装版本待核对） | 已部署：监控机侧在项目 `vllm-test-panel2`，集群侧为诊断补丁、Mooncake 替换库 v4、节点文件和采集进程；监控机侧更新到 v4.2.3 待现场按增量更新操作单执行 |
 | glm53-0、glm53-1、glm53-2 | v4.3 | 已上线（2026-12-04 按上线操作单完成，用户告知）：诊断补丁装在新建的 vLLM 容器中，旧容器保留用于回退；监控机侧在项目 `vllm-panel2`；glm53-1 的旧面板二已按上线第 15、17 步卸载。线上只用 role1 打过标记 `panel2-v4-online-<VERSION>` 的版本 |
+| dsv41-flash-1 … dsv41-flash-5 | v4.3（只有监控机侧） | 2026-12-05 按监控端配置操作单完成（用户告知）：项目 `vllm-panel2` 中五个集群的 ClickHouse 在运行，Grafana 中已加入五个数据源；入库进程已写入 `compose.yaml`，未启动；没有看板和文件夹；集群侧未配置 |
 
 v4.3 的源码在 [`v4.3/`](v4.3/)，本节和第 1–4 节说明它。[`v4.2/`](v4.2/) 是 v4.2、v4.2.1、v4.2.3，已被 v4.3 取代；test-glm53 现有部署的操作单仍在其中（第 4 节）。本目录中 `v4.2/`、`v4.3/` 以外的文件和第 5 节是 v4.0-extra（集群目录与注册表方式），已被 v4.2 取代，只作参考，不再用于部署。
 
@@ -23,6 +24,7 @@ v4.3 的源码在 [`v4.3/`](v4.3/)，本节和第 1–4 节说明它。[`v4.2/`]
 | `monitor/vllm-test-panel2/` | 监控机 `/data/grafana/panels/projects/vllm-test-panel2/` | test-glm53 的项目文件，结构同上 |
 | `monitor/rollback-vllm-panel2/`、`monitor/rollback/` | 监控机 | 回退时恢复的数据源预置文件，分别用于 `vllm-panel2` 和 `vllm-test-panel2` |
 | `monitor/panel2_check.py` | 监控机宿主机 | 检查脚本：部署各步的只读核对，可同时核对一个项目中的多个集群 |
+| `dsv41-monitor/` | 监控机 `/root/panel2-dsv41-monitor/` | dsv41-flash-1 … 5 的监控机侧材料：`vllm-panel2/compose.yaml`（glm53 v4.3 的 `compose.yaml` 加五个集群的服务）、五个集群目录 `vllm-panel2/clusters/dsv41-flash-N/`（口令为占位符）、填写脚本 `fill_dsv41.py`（填写口令并加入数据源）、检查脚本 `panel2_check_dsv41.py`，以及 `SHA256SUMS`。集群目录中的 `clickhouse.env`、`grafana.env`、`ingest.json` 按 `panel2-v4/.gitignore` 不在仓库中 |
 | `site/pd_diag_node.py`、`site/lib/node_agent.py`、`site/node.conf.example` | 集群每台机器的宿主机 | 集群侧脚本：`check-package`、`check-conf`、`precheck`、`shared`、`install`、`start-fetcher`、`stop-fetcher`、`check`、`rollback`、`verify-restored`、`update-segments`；在各 vLLM 容器中由 `node_agent.py` 执行安装与还原；安装状态、备份和日志在 `/data/pd-diag-new/node-v4.3/` |
 | `vllm-pd-grafana-panel2/node/`、`vllm-pd-grafana-panel2/profiles/glm53/segments.json` | 各 vLLM 容器 `/data/pd-diag-new/conf/` | 节点文件：日志过滤器、日志配置、段定义 |
 | `pd-diag-fetcher/` | proxy 容器 `/data/pd-diag-new/fetcher/` | 采集进程及其检查脚本 `fetcher_check.py`；`interface/pd_diag_v1/` 是接口一规范的副本，采集进程目录一行写 `/data/pd-diag-new/fetcher/`，其余与仓库根目录 `interface/pd_diag_v1/` 相同 |
@@ -33,6 +35,8 @@ v4.3 的源码在 [`v4.3/`](v4.3/)，本节和第 1–4 节说明它。[`v4.2/`]
 | `patch-precheck/` | glm53-0、glm53-1、glm53-2 每台机器的宿主机 | 集群侧补丁提前检查：上线之前只读核对未打补丁的 vLLM 容器或镜像，按 vLLM、vllm-ascend、Mooncake 三个组件判定，判定由发布包中 `pd_diag_node.py` 的 `precheck` 函数完成 |
 | `local-check/` | 集群每台机器的宿主机 | 不能经 SSH 登录各机器时的本机检查：环境探测脚本（`--local`）与补丁提前检查脚本（`--conf`、`--image-map`），与 `env-probe/`、`patch-precheck/` 中的同名文件相同 |
 | `site/glm53_面板二v4.3上线操作单.zh-CN.md`、`site/old_panel2_cleanup.py` | — | glm53-0、glm53-1、glm53-2 以新建容器方式上线 v4.3 的操作单（24 步）；卸载 glm53-1 旧面板二的清理脚本 |
+| `site/glm53_面板二v4.3看板标题修改操作单.zh-CN.md` | — | glm53-0、glm53-1、glm53-2 已上线看板的标题由「面板二：请求时延拆解（P / D）（<集群>）」改为「vLLM 请求时延拆解（<集群>）」的操作单（6 步，只在监控机上执行；项目中已有 dsv4.1 集群目录时，一并修改其看板生成设置文件中的标题行） |
+| `site/dsv41_面板二v4.3监控端配置操作单.zh-CN.md` | — | 在项目 `vllm-panel2` 中加入 dsv41-flash-1 … 5 的监控机侧配置的操作单（8 步）：每个集群启动 ClickHouse 和建表任务，Grafana 中加入数据源；不启动入库进程，不加看板，不配置集群侧 |
 | `site/test-glm53_面板二v4.3线下测试操作单.zh-CN.md` | — | test-glm53 由未打补丁的容器安装 v4.3 的操作单：V1、V2 两种模型运行器各安装一次，P 侧 KV 读取段的逐层核对 |
 | `tests/v43/make_panel2_release.sh` | 开发机 | 生成发布包 |
 
@@ -102,6 +106,8 @@ bash panel2-v4/v4.3/tests/v43/make_panel2_release.sh <诊断补丁目录> <Moonc
 | 场景 | 操作单 |
 |---|---|
 | glm53-0、glm53-1、glm53-2 以新建容器方式上线 v4.3（含卸载 glm53-1 的旧面板二） | `v4.3/site/glm53_面板二v4.3上线操作单.zh-CN.md` |
+| glm53-0、glm53-1、glm53-2 已上线看板的标题修改 | `v4.3/site/glm53_面板二v4.3看板标题修改操作单.zh-CN.md` |
+| dsv41-flash-1 … 5 的监控机侧配置（ClickHouse 与数据源） | `v4.3/site/dsv41_面板二v4.3监控端配置操作单.zh-CN.md` |
 | 上线之前核对环境：各机器与容器的 `/data/pd-diag-new`、启动文件，监控机的项目、端口和容器名 | `v4.3/env-probe/使用说明.zh-CN.md` |
 | 部署前核对网络连通和代理设置 | `v4.3/link-probe/使用说明.zh-CN.md` |
 | 上线之前提前核对集群侧补丁（vLLM、vllm-ascend、Mooncake） | `v4.3/patch-precheck/使用说明.zh-CN.md` |
@@ -114,7 +120,7 @@ bash panel2-v4/v4.3/tests/v43/make_panel2_release.sh <诊断补丁目录> <Moonc
 | test-glm53 由 v4.2.1 更新到 v4.2.3 | `v4.2/site/test-glm53_面板二v4.2.1到v4.2.3增量更新操作单.zh-CN.md` |
 | v4.2.x 部署或更新后的功能测试 | `v4.2/functest/test-glm53_面板二功能测试说明.zh-CN.md` |
 
-v4.3 两份操作单中的「材料」按下表对应到本仓库的文件；发布包由第 2 节生成。
+v4.3 各操作单中的「材料」按下表对应到本仓库的文件；发布包由第 2 节生成。
 
 | 操作单中的材料 | 本仓库中的位置（`v4.3/` 下） |
 |---|---|
@@ -124,6 +130,7 @@ v4.3 两份操作单中的「材料」按下表对应到本仓库的文件；发
 | `panel2_functest.py`、`panel2_pload_check.py`、`panel2_scene_check.py` | `functest/` |
 | `panel2_link_probe.py` | `link-probe/` |
 | `old_panel2_cleanup.py` | `site/old_panel2_cleanup.py` |
+| `面板二-dsv41-v4.3-监控端/`（监控端配置操作单） | `dsv41-monitor/`；操作单本身在 `site/` |
 | `环境探测/`、`批量工具/`、`补丁提前检查/`、`本机检查/` | `env-probe/`、`batch/`、`patch-precheck/`、`local-check/` |
 
 ## 5. 附：v4.0-extra 的说明（已被 v4.2 取代）

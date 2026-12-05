@@ -26,7 +26,7 @@
 | 核对监控机现状 | [`monitor/probe/`](monitor/probe/) |
 | 工具的用法 | [`monitor/panels/tools/README.md`](monitor/panels/tools/README.md) |
 
-## 现状（2026-12-01 面板整理后；2026-12-04 面板二 v4.3 上线后）
+## 现状（2026-12-01 面板整理后；2026-12-04 面板二 v4.3 上线后；2026-12-05 dsv4.1 面板二监控机侧配置后）
 
 监控机已按面板整理操作单（[`monitor/MIGRATION.zh-CN.md`](monitor/MIGRATION.zh-CN.md)）整理为五个项目：
 
@@ -34,7 +34,7 @@
 |---|---|---|---|---|
 | `vllm-panel1` | 线上集群的面板一：glm53-0、glm53-1、glm53-2、dsv41-flash-1 … 5（8 个） | [`panel1/`](panel1/) | v1.2 | 线上在用 |
 | `vllm-test-panel1` | 测试集群 test-glm53 的面板一 | [`panel1/`](panel1/) | v1.2 | 在用 |
-| `vllm-panel2` | 线上集群的面板二：glm53-0、glm53-1、glm53-2 | [`panel2-v4/`](panel2-v4/) | v4.3 | 线上在用（2026-12-04 上线，用户告知） |
+| `vllm-panel2` | 线上集群的面板二：glm53-0、glm53-1、glm53-2；dsv41-flash-1 … 5 只有监控机侧 | [`panel2-v4/`](panel2-v4/) | v4.3 | glm53 线上在用（2026-12-04 上线，用户告知）；dsv4.1 的 ClickHouse 和数据源已配置，入库进程未启动，没有看板（2026-12-05，用户告知） |
 | `vllm-test-panel2` | test-glm53 的新面板二 | [`panel2-v4/`](panel2-v4/) | 见 `panel2-v4/` | 新面板二已部署到 test-glm53，见 [`panel2-v4/`](panel2-v4/) |
 | `other-panel1` | 其他组件的面板（pypto-test 看板） | — | — | 在用 |
 

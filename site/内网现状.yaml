@@ -3,6 +3,7 @@
 # 节点部分为 2026-11-28 现场检测（site/check_site_state.py）。
 # glm53-0、glm53-1、glm53-2 的面板二 v4.3、glm53-1 旧面板二的卸载、glm53-1 面板一 Prometheus 改挂项目目录：
 # 2026-12-04 按上线操作单和操作说明第 14 节完成（用户告知），按操作单写出，不是现场检测。
+# glm53 三个集群的看板标题修改、dsv41-flash-1 … 5 的面板二监控机侧配置：2026-12-05 按操作单完成（用户告知），按操作单写出。
 # 现场值都是占位符：<个人目录>、<监控机地址>、<P 机器地址>、<D 机器地址>、<proxy 机器地址>；查法见 site/内网现状.md 附录 A。
 # 需要示例地址时只用 10.1.x.x。
 #
@@ -13,6 +14,7 @@
 #   clusters       每个集群一条
 #   naming_new     整理后新增集群的名称规则
 #   panel2_online  glm53-0、glm53-1、glm53-2 的新面板二 v4.3
+#   panel2_dsv41_monitor  dsv41-flash-1 … 5 的新面板二 v4.3 监控机侧（集群侧未配置）
 #   old_panel2     glm53-1 旧面板二（已卸载）
 #   foreign        监控机上不属于面板部署的容器
 #   retired        已退役的旧工具与尚未清理的旧目录
@@ -20,8 +22,8 @@
 #   unverified     仍未核实的事项
 
 schema_version: 3
-as_of: "2026-12-04"
-basis: "面板整理第 0–5 步完成；监控机部分待 panels_probe.py 核对；节点部分为 2026-11-28 现场检测；面板二 v4.3 上线与 glm53-1 旧面板二卸载为 2026-12-04 按上线操作单完成（用户告知）"
+as_of: "2026-12-05"
+basis: "面板整理第 0–5 步完成；监控机部分待 panels_probe.py 核对；节点部分为 2026-11-28 现场检测；面板二 v4.3 上线与 glm53-1 旧面板二卸载为 2026-12-04 按上线操作单完成（用户告知）；glm53 看板标题修改与 dsv41-flash-1 … 5 面板二监控机侧配置为 2026-12-05 按操作单完成（用户告知）"
 
 monitor:
   arch: aarch64
@@ -50,17 +52,17 @@ monitor:
 projects:
   vllm-panel1:      {use: 线上集群的面板一, clusters: [dsv41-flash-1, dsv41-flash-2, dsv41-flash-3, dsv41-flash-4, dsv41-flash-5, glm53-0, glm53-1, glm53-2], port_bases: 18200-18990, panel1_version: v1.2}
   vllm-test-panel1: {use: 测试集群的面板一, clusters: [test-glm53], port_bases: 19000-19990, panel1_version: v1.2}
-  vllm-panel2:      {use: 线上集群的面板二, clusters: [glm53-0, glm53-1, glm53-2], port_bases: 21000-21990, panel2_version: v4.3, see: panel2-v4/v4.3/}
+  vllm-panel2:      {use: 线上集群的面板二, clusters: [glm53-0, glm53-1, glm53-2], monitor_only: [dsv41-flash-1, dsv41-flash-2, dsv41-flash-3, dsv41-flash-4, dsv41-flash-5], port_bases: 21000-21990, panel2_version: v4.3, see: panel2-v4/v4.3/}
   vllm-test-panel2: {use: 测试集群的面板二, clusters: [test-glm53], port_bases: 22000-22990, see: panel2-v4/}
   other-panel1:     {use: 其他组件的面板, boards: [pypto-test], port_bases: 20000-20990}
 
 ports:   # 面板一 Prometheus = 基址 + 2；已有集群沿用整理前的端口（2026-11-28 现场值，待 panels_probe.py 核对）
   glm53-1:       {base: 18100, prometheus: 18102, panel2_clickhouse: 21010, panel2_ingest_status: 21011}   # 旧面板二的 18100、18101 已随卸载停用
-  dsv41-flash-1: {base: 18120, prometheus: 18122}
-  dsv41-flash-2: {base: 18130, prometheus: 18132}
-  dsv41-flash-3: {base: 18140, prometheus: 18142}
-  dsv41-flash-4: {base: 18150, prometheus: 18152}
-  dsv41-flash-5: {base: 18160, prometheus: 18162}
+  dsv41-flash-1: {base: 18120, prometheus: 18122, panel2_clickhouse: 21030, panel2_ingest_status_reserved: 21031}
+  dsv41-flash-2: {base: 18130, prometheus: 18132, panel2_clickhouse: 21040, panel2_ingest_status_reserved: 21041}
+  dsv41-flash-3: {base: 18140, prometheus: 18142, panel2_clickhouse: 21050, panel2_ingest_status_reserved: 21051}
+  dsv41-flash-4: {base: 18150, prometheus: 18152, panel2_clickhouse: 21060, panel2_ingest_status_reserved: 21061}
+  dsv41-flash-5: {base: 18160, prometheus: 18162, panel2_clickhouse: 21070, panel2_ingest_status_reserved: 21071}
   glm53-0:       {base: 18170, prometheus: 18172, panel2_clickhouse: 21000, panel2_ingest_status: 21001}
   glm53-2:       {base: 18180, prometheus: 18182, panel2_clickhouse: 21020, panel2_ingest_status: 21021}
   test-glm53:    {base: 18190, prometheus: 18192, panel2_clickhouse: 18190, panel2_ingest_status: 18191}
@@ -72,8 +74,8 @@ clusters:
      nodes: "P 8 台 × 1 实例（TP16），D 4 台 × 16 实例（TP1）",
      note: "旧面板二 v3.4-extra-t53 已卸载；Prometheus 于 2026-12-04 改为挂载项目目录 projects/vllm-panel1/clusters/glm53-1/prometheus/"}
   - {name: glm53-2, project: [vllm-panel1, vllm-panel2], folder: GLM-5.3/glm53-2, online: true, panel1: v1.2, panel2: v4.3, nodes: unverified}
-  - {name: "dsv41-flash-N (N=1..5)", display_name: dsv4.1-flash-N, project: vllm-panel1, folder: dsv4.1-flash/dsv4.1-flash-N,
-     online: true, panel1: v1.2, panel2: null, nodes: "P 4 台 × 2 实例、D 2 台 × 8 实例（面板一清单，未登录节点核对）"}
+  - {name: "dsv41-flash-N (N=1..5)", display_name: dsv4.1-flash-N, project: [vllm-panel1, vllm-panel2], folder: dsv4.1-flash/dsv4.1-flash-N,
+     online: true, panel1: v1.2, panel2: "v4.3 只有监控机侧（panel2_dsv41_monitor）", nodes: "P 4 台 × 2 实例、D 2 台 × 8 实例（面板一清单，未登录节点核对）"}
   - {name: test-glm53, project: [vllm-test-panel1, vllm-test-panel2], folder: GLM-5.3-test, online: false, panel1: v1.2,
      panel2: "新面板二已部署到 test-glm53，现装版本待核对，见 panel2-v4/",
      nodes: "P 1 台 × 1 实例（TP16），D 1 台 × 16 实例（TP1、DP16）；P 机器同时是 proxy 机器"}
@@ -104,7 +106,7 @@ panel2_online:   # glm53-0、glm53-1、glm53-2，按上线操作单写出
   clickhouse_data_dir: "/data/vllm-panel2-clickhouse-<集群>/"
   tables: "库 vllm_pd：request_doc、status_doc（保留 30 天）、segment_def"
   config_id: pd-diag-v4.3-glm53-2026-12-03a
-  dashboard: {uid: "vllm-panel2-request-<集群>", title: "面板二：请求时延拆解（P / D）（<集群>）", folder: "GLM-5.3/<集群>", managed_by: 预置文件}
+  dashboard: {uid: "vllm-panel2-request-<集群>", title: "vLLM 请求时延拆解（<集群>）", title_before: "面板二：请求时延拆解（P / D）（<集群>）", title_change: "2026-12-05 按看板标题修改操作单完成（用户告知）", folder: "GLM-5.3/<集群>", managed_by: 预置文件}
   datasource: {name_and_uid: "vllm-panel2-clickhouse-<集群>", managed_by: 预置文件}
   alerting: none
   node_dir: "/data/pd-diag-new（宿主机：发布包、release/v4.3/、<集群>.conf、node-v4.3/；容器内：conf/、backup-v4.3/；proxy 容器：fetcher/）"
@@ -112,6 +114,22 @@ panel2_online:   # glm53-0、glm53-1、glm53-2，按上线操作单写出
   model_runner: {glm53-1: V1, glm53-2: V1, glm53-0_D: V2, glm53-0_P: 待核对}
   proxy: "不改动，不打 proxy 补丁；采集进程装在现有的 proxy 容器中"
   rollback: "集群侧：上线操作单附录 B；监控机侧：附录 A"
+
+panel2_dsv41_monitor:   # dsv41-flash-1 … 5，按监控端配置操作单写出
+  version: v4.3
+  as_of: "2026-12-05（按监控端配置操作单完成，用户告知）"
+  project_dir: /data/grafana/panels/projects/vllm-panel2
+  release_dir: /data/grafana/panels/releases/vllm-panel2/v4.3
+  cluster_dir: "projects/vllm-panel2/clusters/dsv41-flash-N/（clickhouse.env、grafana.env、ingest.json 中采集进程地址未填、clickhouse/、boards/ 为空）"
+  clickhouse: {container: "vllm-panel2-clickhouse-dsv41-flash-N", state: running, ports: "21030、21040、21050、21060、21070 →8123", data_dir: "/data/vllm-panel2-clickhouse-dsv41-flash-N/"}
+  init: "建表任务 vllm-panel2-init-dsv41-flash-N 已执行并退出；库 vllm_pd：db_interface、request_doc、request_json、segment_def、status_doc，建表任务设置保留期 30 天，无数据"
+  ingest: {service: "ingest-dsv41-flash-N", state: not_started, status_port_reserved: "基址 + 1"}
+  datasource: {name_and_uid: "vllm-panel2-clickhouse-dsv41-flash-N", managed_by: 预置文件}
+  dashboard: "无；看板提供者和文件夹未加。grafana.env 中的标题为 vLLM 请求时延拆解（dsv41-flash-N）"
+  cluster_side: 未配置
+  materials: /root/panel2-dsv41-monitor/
+  backup: /data/grafana/panels/backup/v4.3-dsv41-monitor/
+  rollback: "监控端配置操作单附录 A"
 
 old_panel2:
   glm53-1:
