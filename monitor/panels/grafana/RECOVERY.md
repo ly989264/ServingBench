@@ -39,3 +39,12 @@ docker ps --filter name=vllm-pd-grafana --format '{{.Status}}'
 ```
 
 状态为 `Up` 后，通知该文件所属项目的操作者：该项目的数据源或看板在文件改正之前不可用。改正后放回文件、重建链接，执行 `tools/grafana_reload.py`，两类都返回 200 即恢复。
+
+## 4. 数据卷中的内容
+
+Grafana 的数据卷 `vllm-pd-grafana-data` 挂载为容器内的 `/var/lib/grafana`。其中的内容分两类：
+
+- 可以从文件重建：数据源和看板提供者来自各项目 `grafana/` 下的预置文件，看板来自各看板目录中的文件，由 `tools/grafana_reload.py` 重新读取；文件夹按 `grafana/folders.yaml` 由 `tools/grafana_folders.py` 建立。
+- 只在数据卷中：Grafana 自身的数据库 `grafana.db`，其中有管理员账号与口令、其他用户、标注、服务账号与令牌；以及安装在 `/var/lib/grafana/plugins/` 下的插件，包括面板二使用的 ClickHouse 插件。
+
+环境变量 `GF_SECURITY_ADMIN_PASSWORD` 只在数据库首次建立时生效，现场的 `compose.yaml` 不写这个变量（`monitor/MIGRATION.zh-CN.md` 第 2 步）。数据卷丢失后，Grafana 以新建的数据库启动，凭据文件 `/root/.vllm-pd-grafana.env` 中的口令随之失效，ClickHouse 插件需要重新安装。更换管理员口令见操作说明第 30 节。

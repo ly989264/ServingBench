@@ -4,7 +4,7 @@
 
 **适用范围。** 本说明用于面板整理完成后的内网监控机：全部面板在宿主机的 `/data/grafana/panels/` 下，按项目组织，共用一个由 compose 管理的 Grafana（容器 `vllm-pd-grafana`）。目录、项目和端口段的现状见仓库中的 `site/内网现状.md`。
 
-**操作一览。** 所有操作都只在监控机上进行（面板二增加集群另需在集群各机器上安装，见第 6 节），都不重启 Grafana。第 7 节和第 15–18 节按面板二 v4.2.1 的文件结构写出，随 v4.2.2 核对。
+**操作一览。** 所有操作都只在监控机上进行（面板二增加集群另需在集群各机器上安装，见第 6 节）；除第 26 节重启 Grafana 外，都不重启 Grafana。第 7 节、第 15–18 节已按面板二 v4.3 的 `compose.yaml` 在实验室中复核，第 22–30 节的命令也在实验室中实测；实测环境与未实测的部分见附录。
 
 | 节 | 操作 | 机器 | 对服务的影响 |
 |---|---|---|---|
@@ -29,6 +29,15 @@
 | 19 | Grafana 数据源：增加 | 监控机 | 无 |
 | 20 | Grafana 数据源：修改 | 监控机 | 只有该数据源 |
 | 21 | Grafana 数据源：删除 | 监控机 | 只有该数据源（须没有看板引用） |
+| 22 | 日常检查：检查脚本的选用；入库进程状态、建表任务结果、表结构 | 监控机 | 无（只读） |
+| 23 | 查看容器状态与日志（ClickHouse、建表任务、入库进程、Prometheus、Grafana） | 监控机 | 无（只读） |
+| 24 | 磁盘占用与数据量 | 监控机 | 无（只读） |
+| 25 | 以只读方式查询面板二 ClickHouse | 监控机 | 无（只读） |
+| 26 | 重启容器 | 监控机 | 见该节的影响表；重启 Grafana 时全部看板不可用 |
+| 27 | 监控机重启后的核对 | 监控机 | 无（只读） |
+| 28 | 面板一 Prometheus：修改保留时间 | 监控机 | 该集群的 Prometheus 重新读取配置，不停止抓取；缩短时超出的数据删除 |
+| 29 | Grafana：导出看板、数据源和文件夹 | 监控机 | 无（只读） |
+| 30 | Grafana：更换管理员口令 | 监控机 | 第 4、5 步之间 `tools/` 中的脚本认证失败；看板不受影响 |
 
 **组成。**
 
@@ -61,12 +70,14 @@
 | `<字节数>` | 面板二 ClickHouse 的内存上限，以字节计 | MiB 数乘以 1048576，见第 15 节第 2 步 |
 | `<天数>` | 面板二的保留天数 | 正整数，例如 `14` |
 | `<账号>` | 面板二 ClickHouse 的账号 | `admin`（管理员）、`writer`（写入）、`reader`（只读） |
+| `<状态端口>` | 面板二入库进程的状态端口 | 集群目录 `clickhouse.env` 的 `INGEST_STATUS_PORT`，为该集群的端口基址加 1 |
+| `<compose 文件>`、`<服务>` | 第 23、26、27 节中的容器 | 按第 23 节开头的表取值 |
 | `<备份目录>` | 第 17 节口令更换脚本建立的备份目录 | 该脚本输出中「已备份：」一行的目录 |
 | `<原端口>`、`<新端口>` | 面板二 ClickHouse 的主机端口 | 原端口见集群目录 `clickhouse.env` 的 `CLICKHOUSE_HTTP_PORT`；新端口取第 18 节第 1 步的空闲端口 |
 | `<数据源名称>`、`<数据源 UID>` | 自定义看板使用的 Grafana 数据源 | 名称和 UID 都不与已有的重复；UID 只用字母、数字、`-`、`_`，不超过 40 个字符，不以 `vllm-pd-`、`prometheus-` 和五个项目名开头 |
 | `<地址>`、`<端口>`、`<账号名>`、`<口令>`、`<数据库>` | 第 19 节新数据源的连接参数 | 按数据源提供方给出的值；示例地址只用 10.1.x.x |
 
-**执行位置与命令的写法。** 除第 13 节第 4 步在 Grafana 网页上操作外，所有命令都在监控机的宿主机上以 root 执行，没有在容器内执行的命令（第 16 节的建表任务由 `docker compose run` 在宿主机上启动）。每个代码块是一条命令，按顺序逐条复制执行；写有占位符的命令，先把占位符换成实际值。需要编辑文件的步骤用 `vi` 打开文件，按该步给出的内容修改后保存。检查都由脚本完成，只看最后一行：`RESULT: OK` 即通过；不是时停止，带回以「不通过」开头的各行。其他命令报错时同样停止，带回报错。
+**执行位置与命令的写法。** 除第 13 节第 4 步在 Grafana 网页上操作外，所有命令都在监控机的宿主机上以 root 执行（第 16 节的建表任务由 `docker compose run` 在宿主机上启动；第 24、25 节的 ClickHouse 查询和第 30 节的 Grafana 命令行工具经 `docker compose exec` 在宿主机上启动，在容器内执行）。每个代码块是一条命令，按顺序逐条复制执行；写有占位符的命令，先把占位符换成实际值。需要编辑文件的步骤用 `vi` 打开文件，按该步给出的内容修改后保存。检查都由脚本完成，只看最后一行：`RESULT: OK` 即通过；不是时停止，带回以「不通过」开头的各行。其他命令报错时同样停止，带回报错。
 
 ---
 
@@ -730,14 +741,15 @@ docker volume rm <数据卷名>
 
 ## 第 6 节　面板二：增加集群
 
-面板二的部署材料按集群提供，在集群各机器上安装诊断补丁和采集进程，在监控机上把集群装入面板二项目。目前有以下两份：
+面板二的部署材料按集群提供，在集群各机器上安装诊断补丁和采集进程，在监控机上把集群装入面板二项目。目前有以下几份，路径为 ServingBench 仓库中的位置：
 
 | 集群 | 面板二项目 | 操作单 |
 |---|---|---|
-| test-glm53 | `vllm-test-panel2` | ServingBench 仓库 `panel2-v4/v4.2/site/test-glm53_面板二部署操作单.zh-CN.md`，第 1–17 步 |
-| glm53-0、glm53-1、glm53-2 | `vllm-panel2` | 《glm53-0、glm53-1、glm53-2 面板二上线操作单》 |
+| glm53-0、glm53-1、glm53-2 | `vllm-panel2` | `panel2-v4/v4.3/site/glm53_面板二v4.3上线操作单.zh-CN.md`（v4.3，含集群侧和监控机侧，24 步） |
+| dsv41-flash-1 … 5 | `vllm-panel2` | `panel2-v4/v4.3/site/dsv41_面板二v4.3监控端配置操作单.zh-CN.md`（v4.3，只有监控机侧，8 步：每个集群的 ClickHouse、建表任务和 Grafana 数据源；不启动入库进程，不加看板） |
+| test-glm53 | `vllm-test-panel2` | v4.3 线下测试：`panel2-v4/v4.3/site/test-glm53_面板二v4.3线下测试操作单.zh-CN.md`；现有的 v4.2 部署：`panel2-v4/v4.2/site/test-glm53_面板二部署操作单.zh-CN.md`，第 1–17 步 |
 
-其他集群加面板二目前没有通用材料：部署材料中的项目文件按集群写好了名称和端口，需要另做该集群的材料。
+其他集群加面板二目前没有通用材料：部署材料中的项目文件按集群写好了名称和端口，需要另做该集群的材料。只在监控机上为新集群建立 ClickHouse 和数据源时，按 dsv4.1 监控端配置操作单的步骤，换成该集群的名称和端口。ClickHouse 的建库、建账号和建表由什么执行、何时执行，见仓库 `panel2-v4/README.md` 第 1.1 节。
 
 ---
 
@@ -745,7 +757,7 @@ docker volume rm <数据卷名>
 
 删除面板二项目中一个集群的 ClickHouse、建表任务、入库进程、看板和数据源。ClickHouse 的数据目录 `/data/<面板二项目>-clickhouse-<集群>/` 在第 10 步改名保留，第 11 步确认不再需要后才删除。集群各机器上的诊断补丁和采集进程不在本节范围。
 
-项目中有多个集群时，各步只删本集群的容器、看板提供者、数据源、集群目录和数据目录，其他集群的条目和容器不动。本节按面板二 v4.2.1 的文件结构写出，部署工具对多集群项目的处理随 v4.2.2 核对。
+项目中有多个集群时，各步只删本集群的容器、看板提供者、数据源、集群目录和数据目录，其他集群的条目和容器不动。本节已按面板二 v4.3 的 `compose.yaml` 在实验室中复核（见附录）。
 
 ### 第 1 步：建备份目录（宿主机）
 
@@ -786,10 +798,10 @@ docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml r
 
 输出各容器的 `Stopped`、`Removed`。数据目录保留。
 
-**回退。**
+**回退。** 只启动本集群的三项。不带服务名的 `up -d` 会创建项目中其他未启动的服务，例如 `vllm-panel2` 中 dsv4.1 的入库进程：
 
 ```bash
-docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml up -d
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml up -d clickhouse-<集群> init-<集群> ingest-<集群>
 ```
 
 ### 第 4 步：从 `compose.yaml` 中删除该集群（宿主机）
@@ -898,7 +910,33 @@ mv /data/<面板二项目>-clickhouse-<集群> /data/<面板二项目>-clickhous
 mv /data/<面板二项目>-clickhouse-<集群>.removed /data/<面板二项目>-clickhouse-<集群>
 ```
 
-### 第 11 步：确认后删除数据目录（宿主机，可选）
+### 第 11 步：删除之前取一份副本（宿主机，可选）
+
+**做什么。** 第 12 步删除数据目录之后无法恢复。删除之前可以把数据目录打包成一个文件留作副本，以后需要时按第 12 步的回退恢复。没有容器挂载该目录，打包不需要停止任何服务。先查看目录大小和备份目录所在磁盘的余量，副本是压缩后的大小，不超过目录大小：
+
+```bash
+du -sh /data/<面板二项目>-clickhouse-<集群>.removed
+```
+
+```bash
+df -h /data/grafana/panels/backup
+```
+
+余量足够时打包：
+
+```bash
+tar -C /data -czf /data/grafana/panels/backup/panel2-remove-<集群>/clickhouse-data.tar.gz <面板二项目>-clickhouse-<集群>.removed
+```
+
+**现象。** 打包命令没有输出，数据量大时需要较长时间。
+
+**回退。** 删除副本：
+
+```bash
+rm /data/grafana/panels/backup/panel2-remove-<集群>/clickhouse-data.tar.gz
+```
+
+### 第 12 步：确认后删除数据目录（宿主机，可选）
 
 确认不再需要该集群的请求数据后执行。先核对：
 
@@ -912,7 +950,11 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-datadir <面�
 rm -rf /data/<面板二项目>-clickhouse-<集群>.removed
 ```
 
-**回退。** 删除后无法回退；删除之前随时可按第 10 步的回退恢复。
+**回退。** 删除之前随时可按第 10 步的回退恢复。删除之后，只有第 11 步取过副本时可以恢复：解包得到 `.removed` 目录，按第 10 步的回退改回原名，再按第 8 步回退中写明的顺序恢复其余各项。
+
+```bash
+tar -C /data -xzf /data/grafana/panels/backup/panel2-remove-<集群>/clickhouse-data.tar.gz
+```
 
 ---
 
@@ -1488,7 +1530,7 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二
 
 ## 第 16 节　面板二 ClickHouse：修改保留天数
 
-请求文档表 `vllm_pd.request_doc` 和状态表 `vllm_pd.status_doc` 中超过保留天数的数据由 ClickHouse 自动删除。天数写在集群目录 `clickhouse.env` 的 `SUMMARY_TTL_DAYS` 中（缺省 30）。建表任务按新天数修改两张表的保留期，ClickHouse 在后台对整张表重算一次，数据量大时占用一段时间的磁盘读写。缩短天数时，超出新天数的数据随之删除，无法恢复。
+请求文档表 `vllm_pd.request_doc` 和状态表 `vllm_pd.status_doc` 中超过保留天数的数据由 ClickHouse 自动删除。天数写在集群目录 `clickhouse.env` 的 `SUMMARY_TTL_DAYS` 中（缺省 30）。建表任务按新天数修改两张表的保留期，ClickHouse 在后台对整张表重算一次，数据量大时占用一段时间的磁盘读写。缩短天数时，超出新天数的数据随之删除；需要保留时，在第 3 步先取一份副本，恢复见本节末尾「从副本恢复」。
 
 ### 第 1 步：建备份目录，备份设置文件（宿主机）
 
@@ -1514,23 +1556,61 @@ vi /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.
 
 `SUMMARY_TTL_DAYS=` 一行改为 `SUMMARY_TTL_DAYS=<天数>`，其他行不动。文件的属主和权限保持 `root:root`、600。
 
-**回退。** 恢复文件后，再执行第 3、4 步：
+**回退。** 恢复文件后，再执行第 4、5 步：
 
 ```bash
 cp -p /data/grafana/panels/backup/panel2-ttl-<集群>/clickhouse.env /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env
 ```
 
-### 第 3 步：执行建表任务（宿主机）
+### 第 3 步：取一份副本（宿主机，缩短天数时可选）
+
+**做什么。** 第 4 步之后超出新天数的数据被删除。需要保留时，先停止该集群的入库进程和 ClickHouse，把数据目录打包成一个文件，再启动两者。停止期间该集群的看板查询失败；入库进程启动后从库中已有的最大序号继续读取，采集进程写出队列中的文档不丢失。先查看目录大小和备份目录所在磁盘的余量，副本是压缩后的大小，不超过目录大小：
+
+```bash
+du -sh /data/<面板二项目>-clickhouse-<集群>
+```
+
+```bash
+df -h /data/grafana/panels/backup
+```
+
+余量足够时，停止入库进程和 ClickHouse：
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml stop ingest-<集群> clickhouse-<集群>
+```
+
+打包：
+
+```bash
+tar -C /data -czf /data/grafana/panels/backup/panel2-ttl-<集群>/clickhouse-data.tar.gz <面板二项目>-clickhouse-<集群>
+```
+
+启动两者（`--no-deps` 不连带执行建表任务，此时 `clickhouse.env` 已是新天数，建表任务留到第 4 步执行）：
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml up -d --no-deps clickhouse-<集群> ingest-<集群>
+```
+
+**现象。** 停止和启动命令输出各容器的 `Stopped`、`Started`；打包命令没有输出。
+
+**回退。** 停止之后、启动之前需要回退时，执行本步最后一条启动命令。打包之后不再需要副本时删除：
+
+```bash
+rm /data/grafana/panels/backup/panel2-ttl-<集群>/clickhouse-data.tar.gz
+```
+
+### 第 4 步：执行建表任务（宿主机）
 
 ```bash
 docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml run --rm init-<集群>
 ```
 
-输出「已改 vllm_pd.request_doc 的保留天数为 <天数>」「已改 vllm_pd.status_doc 的保留天数为 <天数>」两行，最后一行为 `RESULT: OK`。任务执行完即删除，不留容器。
+输出「已改 vllm_pd.request_doc 的保留天数为 <天数>」「已改 vllm_pd.status_doc 的保留天数为 <天数>」两行，最后一行为 `RESULT: OK`。任务执行完即删除，不留容器。建表任务每次执行都会输出这两行，并在后台重算一次两张表的保留期，天数未变时也是如此（实验室以 `clickhouse/clickhouse-server:26.8.36.3` 观察到）。
 
 **回退。** 同第 2 步的回退。
 
-### 第 4 步：重启入库进程（宿主机）
+### 第 5 步：重启入库进程（宿主机）
 
 ```bash
 docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml restart ingest-<集群>
@@ -1540,7 +1620,7 @@ docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml r
 
 **回退。** 同第 2 步的回退。
 
-### 第 5 步：核对（宿主机）
+### 第 6 步：核对（宿主机）
 
 ```bash
 python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二项目> <集群>
@@ -1549,6 +1629,52 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二
 最后一行应为 `RESULT: OK`；「保留天数」一行写出新天数。
 
 **回退。** 只读，无需回退。
+
+### 从副本恢复（宿主机）
+
+第 3 步取过副本、需要恢复缩短之前的数据时执行。恢复后库中的数据回到第 3 步打包时的状态；此后入库的文档中，仍在采集进程写出队列中的，由入库进程重新读取。
+
+停止入库进程和 ClickHouse：
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml stop ingest-<集群> clickhouse-<集群>
+```
+
+恢复原天数的设置文件，否则下一次建表任务又会按新天数删除：
+
+```bash
+cp -p /data/grafana/panels/backup/panel2-ttl-<集群>/clickhouse.env /data/grafana/panels/projects/<面板二项目>/clusters/<集群>/clickhouse.env
+```
+
+把现有数据目录改名留存：
+
+```bash
+mv /data/<面板二项目>-clickhouse-<集群> /data/<面板二项目>-clickhouse-<集群>.before-restore
+```
+
+解包副本：
+
+```bash
+tar -C /data -xzf /data/grafana/panels/backup/panel2-ttl-<集群>/clickhouse-data.tar.gz
+```
+
+启动 ClickHouse 和入库进程：
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml up -d --no-deps clickhouse-<集群> ingest-<集群>
+```
+
+核对（「保留天数」一行为原天数）：
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二项目> <集群>
+```
+
+最后一行为 `RESULT: OK` 后，删除改名留存的目录：
+
+```bash
+rm -rf /data/<面板二项目>-clickhouse-<集群>.before-restore
+```
 
 ---
 
@@ -1945,3 +2071,571 @@ python3 -I -S -B /data/grafana/panels/tools/panels_check.py datasource-removed o
 最后一行应为 `RESULT: OK`。
 
 **回退。** 只读，无需回退。
+
+---
+
+## 第 22 节　日常检查：检查脚本的选用
+
+监控机上已有三个只读检查脚本，核对范围各不相同。日常检查按要核对的内容从下表选用；入库进程的运行状态、建表任务的结果和表结构不在三个脚本的范围内，用本节第 1–3 步的命令查看。
+
+| 要核对的内容 | 命令 | 脚本位置与说明 |
+|---|---|---|
+| 监控机的整体布局与 `site/内网现状.md` 第 1–3 节是否一致：目录、属主与权限、预置文件链接、项目文件、端口 | `python3 -I -S -B /root/panels_probe.py` | 探测脚本，说明见仓库 `monitor/probe/探测脚本使用说明.zh-CN.md`；不连接 ClickHouse，不核对入库进程 |
+| 面板一一个集群：生成的文件、看板、数据源、Prometheus | `python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1 <项目> <集群>` | 本说明的检查脚本（第 1 节放置），子命令见第 1 节 |
+| 面板二一个集群的 ClickHouse：容器与主机端口、内存上限、保留天数、口令副本与登录、入库进程、Grafana 数据源 | `python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel2-ch <面板二项目> <集群>` | 同上 |
+| 一个 Grafana 数据源：文件中的定义、Grafana 中的状态、连接测试 | `python3 -I -S -B /data/grafana/panels/tools/panels_check.py datasource <项目> <数据源 UID>` | 同上 |
+| 面板二一个集群从采集进程到看板的对接：入库进程已连上采集进程 | `python3 /root/panel2-v4.3/panel2_check.py linked /data/grafana/panels/projects/vllm-panel2 <集群>` | 面板二 v4.3 上线材料中的检查脚本；子命令 `board` 核对看板文件和 Grafana 中的看板，`data` 执行看板的全部查询，见脚本开头的说明。dsv4.1 集群用 `/root/panel2-dsv41-monitor/panel2_check_dsv41.py` |
+
+### 第 1 步：查看入库进程的状态（宿主机）
+
+**做什么。** 入库进程在状态端口上提供 `/status`（JSON）和 `/metrics`（供 Prometheus 抓取）。状态端口为该集群的端口基址加 1，写在集群目录 `clickhouse.env` 的 `INGEST_STATUS_PORT` 中。
+
+```bash
+curl -s --noproxy '*' http://127.0.0.1:<状态端口>/status
+```
+
+**现象。** 一行 JSON。计数从入库进程本次启动时算起，重启后清零。主要的项：
+
+| 项 | 含义 | 正常值 |
+|---|---|---|
+| `cluster`、`fetcher_url` | 集群名、采集进程的地址 | 与该集群一致 |
+| `docs_request`、`docs_status` | 本次启动以来写入的请求文档数、状态文档数 | 有请求时持续增加 |
+| `last_doc_age_seconds` | 最近一份入库文档的时刻距今的秒数 | 有请求时为几秒；没有请求时持续增大 |
+| `blocked` | 因接口版本、集群名或不认识的文档而停止读取时，写出原因 | 空 |
+| `fetch_failures` | 连续连接采集进程失败的次数 | 0 |
+| `fetch_errors`、`ch_errors` | 读取采集进程、写入 ClickHouse 失败的累计次数 | 0；ClickHouse 重启期间会增加，恢复后不再增加 |
+| `ingest_gap` | 采集进程写出队列在读取之前丢弃的文档数（序号跳号） | 0 |
+| `config_versions` | 已写入 `segment_def` 的段定义版本 | 与集群侧的段定义一致 |
+
+**回退。** 只读，无需回退。
+
+### 第 2 步：查看建表任务的结果（宿主机）
+
+**做什么。** 建表任务 `init-<集群>` 执行完即退出，退出码为 0 表示建表和保留期设置成功。
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml ps -a init-<集群>
+```
+
+**现象。** `STATUS` 一列为 `Exited (0) …`。不是 0 时按第 23 节第 2 步查看该任务的日志。
+
+**回退。** 只读，无需回退。
+
+### 第 3 步：核对表结构（宿主机）
+
+**做什么。** 用发布目录中的入库程序核对该集群的表：固定列与 `clickhouse/schema.sql` 一致，`segment_def` 中的每一段在 `request_doc` 中都有列，视图 `request_json` 和版本表都在。只读；以一次性容器执行，完成后删除，不启动其他服务。
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml run --rm --no-deps init-<集群> python3 /app/ingest/pd_ingest.py check --dir /conf
+```
+
+**现象。** 最后一行为 `RESULT: OK`。有问题时每项一行 `FAIL …`，最后一行为 `RESULT: FAIL`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 23 节　查看容器状态与日志
+
+本节和第 26 节对监控机上的五类容器写法相同，按下表把 `<compose 文件>` 和 `<服务>` 换成实际值。
+
+| 容器 | `<compose 文件>` | `<服务>` |
+|---|---|---|
+| 面板二 ClickHouse | `/data/grafana/panels/projects/<面板二项目>/compose.yaml` | `clickhouse-<集群>` |
+| 面板二建表任务 | 同上 | `init-<集群>` |
+| 面板二入库进程 | 同上 | `ingest-<集群>` |
+| 面板一 Prometheus | `/data/grafana/panels/projects/<项目>/compose.yaml` | `prometheus-<集群>` |
+| 共用的 Grafana | `/data/grafana/panels/grafana/compose.yaml` | `grafana` |
+
+### 第 1 步：查看一个项目全部容器的状态（宿主机）
+
+```bash
+docker compose -f <compose 文件> ps -a
+```
+
+**现象。** 每个容器一行。ClickHouse 为 `Up … (healthy)`；入库进程、Prometheus、Grafana 为 `Up …`；建表任务为 `Exited (0) …`。项目 `vllm-panel2` 中 dsv4.1 的入库进程写在 `compose.yaml` 中但没有创建，不出现在列表中。
+
+**回退。** 只读，无需回退。
+
+### 第 2 步：查看容器输出的日志（宿主机）
+
+```bash
+docker compose -f <compose 文件> logs --tail 100 <服务>
+```
+
+**现象。** 各容器日志中常见的内容：
+
+| 容器 | 常见内容 |
+|---|---|
+| 入库进程 | 启动时一行「开始运行：采集进程 …，接口 pd_diag/v1，状态端口 …」，随后「核对通过：集群 …」。连接采集进程或 ClickHouse 失败时，每段连续失败只记一行（例如「写 ClickHouse失败，每 5 秒重试」），恢复时记一行「…已恢复」 |
+| 建表任务 | 「已改 vllm_pd.request_doc 的保留天数为 …」等行，最后一行 `RESULT: OK` |
+| ClickHouse | 只有启动时合并配置文件的几行；服务日志写在数据目录中，见第 3 步 |
+| Prometheus | 每行带 `level=`；正常运行时为 `level=INFO` |
+| Grafana | 每行带 `level=`；预置文件目录中只有 `datasources/`、`dashboards/` 两个子目录，启动和重新读取时各有一行关于 `provisioning/plugins`、`provisioning/alerting` 目录不存在的 `level=error`，属正常 |
+
+只看 Grafana 一段时间内的报错：
+
+```bash
+docker compose -f /data/grafana/panels/grafana/compose.yaml logs --since 1h grafana 2>&1 | grep 'level=error'
+```
+
+**回退。** 只读，无需回退。
+
+### 第 3 步：查看 ClickHouse 的服务日志（宿主机）
+
+**做什么。** ClickHouse 把服务日志写在该集群数据目录的 `logs/` 下：`clickhouse-server.log` 为全部日志，`clickhouse-server.err.log` 只有警告和错误。两个文件由 ClickHouse 自行轮转，每个文件到 1000 MB 换一个，最多保留 10 个（镜像自带配置的缺省值）。
+
+```bash
+tail -n 50 /data/<面板二项目>-clickhouse-<集群>/logs/clickhouse-server.err.log
+```
+
+**现象。** 机器不支持 IPv6 时，每次启动有几行 `Listen [::]:… failed … Address family for hostname not supported` 的警告：集群目录的 `config.d/vllm_pd_listen.xml` 设置了 `listen_try`，ClickHouse 改用 IPv4 监听，属正常。
+
+**回退。** 只读，无需回退。
+
+### 第 4 步：核对 Grafana 和 Prometheus 的健康接口（宿主机）
+
+Grafana：
+
+```bash
+curl -s --noproxy '*' http://127.0.0.1:3000/api/health
+```
+
+**现象。** 输出中 `"database": "ok"`，`"version"` 为 `12.4.2`。
+
+Prometheus（`<端口>` 为该集群 Prometheus 的主机端口）：
+
+```bash
+curl -s --noproxy '*' http://127.0.0.1:<端口>/-/ready
+```
+
+**现象。** 输出 `Prometheus Server is Ready.`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 24 节　磁盘占用与数据量
+
+监控机上持续增长的数据有三处：面板二 ClickHouse 的数据目录 `/data/<面板二项目>-clickhouse-<集群>/`，由保留天数限制（第 16 节）；面板一 Prometheus 的数据卷 `vllm-pd-prometheus-data-<集群>`（新集群为 `<项目>-prometheus-data-<集群>`），由保留时间限制（第 28 节）；Grafana 的数据卷 `vllm-pd-grafana-data`，只存 Grafana 自身的数据库和插件。数据卷在 Docker 的数据目录下。本节各步都只读。
+
+### 第 1 步：查看磁盘余量（宿主机）
+
+```bash
+df -h /data /var/lib/docker
+```
+
+Docker 的数据目录不是 `/var/lib/docker` 时，先查出实际目录，再对它执行 `df -h`：
+
+```bash
+docker info -f '{{.DockerRootDir}}'
+```
+
+**现象。** 每个文件系统一行，`Use%` 一列为已用比例。
+
+**回退。** 只读，无需回退。
+
+### 第 2 步：查看 Docker 的占用（宿主机）
+
+```bash
+docker system df
+```
+
+**现象。** 镜像、容器、数据卷、构建缓存四行。`RECLAIMABLE` 一列不作为清理依据：`docker system prune`、`docker volume prune` 列在仓库 `AGENTS.md` 第 5 节的危险命令中，会删除停止的容器和未挂载的数据卷，并影响监控机上的推理容器。
+
+**回退。** 只读，无需回退。
+
+### 第 3 步：查看 ClickHouse 数据目录的大小（宿主机）
+
+```bash
+du -sh /data/<面板二项目>-clickhouse-<集群>
+```
+
+**回退。** 只读，无需回退。
+
+### 第 4 步：按表查看 ClickHouse 的数据量（宿主机）
+
+**做什么。** 在 ClickHouse 容器中以管理员账号执行一条只读查询。口令取自容器的环境变量 `CLICKHOUSE_PASSWORD`（来自集群目录的 `clickhouse/server.env`），命令行中不出现口令；`--readonly=1` 使这次连接只能读，写入和建表语句都会被拒绝。
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml exec clickhouse-<集群> sh -c 'clickhouse-client --password "$CLICKHOUSE_PASSWORD" --readonly=1 -q "SELECT database, table, sum(rows) AS rows, formatReadableSize(sum(bytes_on_disk)) AS size FROM system.parts WHERE active GROUP BY database, table ORDER BY sum(bytes_on_disk) DESC LIMIT 20"'
+```
+
+**现象。** 每张表一行：库、表、行数、占用。`vllm_pd.request_doc` 为请求文档；`system` 库中以 `_log` 结尾的是 ClickHouse 自身的日志表，按集群目录 `config.d/vllm_pd.xml` 保留 3 至 7 天。本步在实验室中以 `clickhouse/clickhouse-server:26.8.36.3` 实测。
+
+**回退。** 只读，无需回退。
+
+### 第 5 步：查看 Prometheus 的数据量与保留时间（宿主机）
+
+数据目录的大小：
+
+```bash
+docker compose -f /data/grafana/panels/projects/<项目>/compose.yaml exec prometheus-<集群> du -sh /prometheus
+```
+
+当前生效的保留时间：
+
+```bash
+curl -s --noproxy '*' http://127.0.0.1:<端口>/api/v1/status/runtimeinfo
+```
+
+**现象。** 第一条输出数据目录的大小；第二条输出的 JSON 中 `"storageRetention"` 为当前保留时间，缺省为 `15d`。修改见第 28 节。
+
+**回退。** 只读，无需回退。
+
+### 第 6 步：查看 Grafana 数据卷的大小（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/grafana/compose.yaml exec grafana du -sh /var/lib/grafana
+```
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 25 节　以只读方式查询面板二 ClickHouse
+
+面板二 ClickHouse 有三个账号：管理员 `default`（建表任务使用）、写入 `vllm_writer`（入库进程使用）、只读 `vllm_reader`（Grafana 和生成看板任务使用），口令的位置见第 17 节。临时查询在 ClickHouse 容器中以管理员账号、只读方式连接，口令取自容器的环境变量，不在命令行和屏幕上出现。库名为 `vllm_pd`，各表的列见仓库 `panel2-v4/interface/pd_diag_db_v1/接口二_数据库接口规范.zh-CN.md`。
+
+### 第 1 步：进入查询界面（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<面板二项目>/compose.yaml exec clickhouse-<集群> sh -c 'clickhouse-client --password "$CLICKHOUSE_PASSWORD" --readonly=1'
+```
+
+**现象。** 出现 ClickHouse 的提示符。在提示符下输入 SQL，以分号结束；输入 `exit` 退出。例如：
+
+```sql
+SHOW TABLES FROM vllm_pd;
+SELECT count() FROM vllm_pd.request_doc FINAL;
+SELECT max(ts) FROM vllm_pd.request_doc;
+```
+
+第一句列出五项：`db_interface`、`request_doc`、`request_json`、`segment_def`、`status_doc`。`request_doc` 中同一请求可能有多个文档版本，按请求计数时加 `FINAL`。写入、建表、删除等语句返回 `Cannot execute query in readonly mode`。本步在实验室中以 `clickhouse/clickhouse-server:26.8.36.3` 实测。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 26 节　重启容器
+
+各容器重启的影响：
+
+| 容器 | 重启期间 | 重启之后 |
+|---|---|---|
+| 面板二 ClickHouse | 该集群的看板查询失败，入库进程每 5 秒重试；实验室中 20 秒内恢复为 `healthy` | 入库进程自动恢复写入，建表任务不需要重新执行 |
+| 面板二入库进程 | 不读取采集进程；文档留在采集进程的写出队列中 | 从库中已有的最大序号继续读取；`/status` 中的计数清零 |
+| 面板一 Prometheus | 该集群不抓取，看板上留一段空白 | 已有数据保留在数据卷中 |
+| 共用的 Grafana | 全部看板不可用（仓库 `AGENTS.md` 第 5 节列为危险命令，由 role1 执行）；实验室中 2 秒内恢复 | 预置文件出错时无法启动，见 `/data/grafana/panels/grafana/RECOVERY.md` |
+
+入库进程只用本节的 `restart` 重启，不用 `docker compose up -d ingest-<集群>` 或 `docker compose start ingest-<集群>`：这两条命令会先执行一次建表任务（`compose.yaml` 中入库进程依赖建表任务）。项目 `vllm-panel2` 中不执行不带服务名的 `docker compose up -d`：它会创建 `compose.yaml` 中写好但不应启动的 dsv4.1 入库进程。
+
+### 第 1 步：重启前核对预置文件（宿主机，只用于 Grafana）
+
+**做什么。** 重新读取一次预置文件。通过时，各项目的预置文件格式正确、链接有效，重启后能正常启动。
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+**现象。** 最后一行应为 `RESULT: OK`。不是时不要重启，按输出改正预置文件。
+
+**回退。** 无需回退。
+
+### 第 2 步：重启（宿主机）
+
+```bash
+docker compose -f <compose 文件> restart <服务>
+```
+
+**现象。** 输出该容器的 `Restarting`、`Started`。
+
+**回退。** 无需回退。
+
+### 第 3 步：核对（宿主机）
+
+按容器选用：面板二 ClickHouse 和入库进程用第 22 节表中的 `panels_check.py panel2-ch`；面板一 Prometheus 用 `panels_check.py panel1`；Grafana 用第 23 节第 4 步的健康接口，再执行一次第 1 步的 `grafana_reload.py`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 27 节　监控机重启后的核对
+
+监控机上本方的全部常驻容器（Grafana、各 Prometheus、各 ClickHouse 和入库进程）的重启策略都是 `unless-stopped`：Docker 服务启动后自动启动它们，不需要执行命令。建表任务没有重启策略，开机后不执行，也不需要执行（表在数据目录中）。启动先后没有要求：入库进程先于 ClickHouse 启动时，每 5 秒重试连接，ClickHouse 就绪后自动恢复写入（实验室实测）。重启前用 `docker compose stop` 停止的容器，开机后仍为停止状态。
+
+### 第 1 步：核对 Docker 服务开机自启（宿主机）
+
+```bash
+systemctl is-enabled docker
+```
+
+**现象。** 输出 `enabled`。本步未在实验室实测（实验室的 Docker 不由 systemd 管理）。
+
+**回退。** 只读，无需回退。
+
+### 第 2 步：核对各项目容器的状态（宿主机）
+
+对五个 compose 文件各执行一次第 23 节第 1 步：`/data/grafana/panels/grafana/compose.yaml`，以及 `/data/grafana/panels/projects/` 下 `vllm-panel1`、`vllm-test-panel1`、`vllm-panel2`、`vllm-test-panel2` 四个项目的 `compose.yaml`。
+
+**现象。** 同第 23 节第 1 步。有容器不是 `Up` 时，按第 23 节第 2 步查看它的日志。
+
+**回退。** 只读，无需回退。
+
+### 第 3 步：查看容器的重启策略（宿主机，状态异常时）
+
+```bash
+docker inspect -f '{{.Name}} {{.HostConfig.RestartPolicy.Name}}' $(docker compose -f <compose 文件> ps -aq)
+```
+
+**现象。** 每个容器一行；常驻容器为 `unless-stopped`，建表任务为 `no`。
+
+**回退。** 只读，无需回退。
+
+### 第 4 步：核对磁盘和整体布局（宿主机）
+
+依次执行第 24 节第 1 步（磁盘余量）和第 22 节表中的探测脚本 `panels_probe.py`，再对面板二各集群执行 `panels_check.py panel2-ch`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 28 节　面板一 Prometheus：修改保留时间
+
+面板一各集群的 Prometheus 按保留时间删除旧数据，保留时间写在该集群 `inventory.json` 的 `retention` 中（缺省 `15d`），由 `panel1_render.py` 写进 `prometheus.yml` 的 `storage.tsdb.retention.time`。修改后 Prometheus 重新读取配置即生效，不重启。缩短时，超出新保留时间的数据随之删除，无法恢复。
+
+glm53-1 在执行第 14 节之前不适用本节，原因同第 3 节开头。
+
+### 第 1 步：建备份目录，备份清单（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| 机器清单 | 监控机（宿主机） | `/data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json` | 修改 `retention` |
+
+```bash
+mkdir -p /data/grafana/panels/backup/panel1-retention-<集群>
+```
+
+```bash
+cp -p /data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json /data/grafana/panels/backup/panel1-retention-<集群>/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：修改保留时间（宿主机）
+
+```bash
+vi /data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json
+```
+
+`"retention"` 一项改为新的保留时间，写法为数字加单位，例如 `"10d"`（10 天）、`"720h"`（720 小时）；没有这一项时，在顶层加上 `"retention": "<保留时间>"`。其他项不动。
+
+**回退。** 恢复清单：
+
+```bash
+cp -p /data/grafana/panels/backup/panel1-retention-<集群>/inventory.json /data/grafana/panels/projects/<项目>/clusters/<集群>/inventory.json
+```
+
+### 第 3 步：查看差异（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目> --cluster <集群> --check
+```
+
+**现象。** 只有 `prometheus.yml` 一行为「将改动」，差异中只有 `time:` 一行变化。出现其他文件或报错时，回到第 2 步改正。
+
+**回退。** 只读，无需回退。
+
+### 第 4 步：生成抓取配置（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/panel1_render.py <项目> --cluster <集群>
+```
+
+**现象。** `prometheus.yml` 一行为「改动」。
+
+**回退。** 执行第 2 步的回退后，再执行本步和第 5 步。
+
+### 第 5 步：Prometheus 重新读取配置（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/projects/<项目>/compose.yaml kill -s SIGHUP prometheus-<集群>
+```
+
+**现象。** 输出该容器的 `Killed`（只发送信号，容器继续运行）。
+
+**回退。** 同第 4 步的回退。
+
+### 第 6 步：核对（宿主机）
+
+```bash
+curl -s --noproxy '*' http://127.0.0.1:<端口>/api/v1/status/runtimeinfo
+```
+
+**现象。** `"storageRetention"` 为新的保留时间。再执行：
+
+```bash
+python3 -I -S -B /data/grafana/panels/tools/panels_check.py panel1 <项目> <集群>
+```
+
+最后一行应为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+---
+
+## 第 29 节　Grafana：导出看板、数据源和文件夹
+
+把 Grafana 中现有的看板、数据源和文件夹导出到一个目录，用于改动前留底或核对。只读，不停止 Grafana。数据源的口令不经接口返回，导出文件中没有口令。Grafana 数据卷中不能从预置文件重建的内容见 `/data/grafana/panels/grafana/RECOVERY.md` 第 4 节。
+
+### 第 1 步：导出（宿主机）
+
+```bash
+python3 /data/grafana/panels/tools/grafana_export.py --out /data/grafana/panels/backup/grafana-export-$(date +%Y%m%d-%H%M%S)
+```
+
+**现象。** 每个对象一行（类型、UID、标题、是否为预置对象、所在文件夹），最后一行为 `RESULT: OK。文件夹 … 个，看板 … 张，数据源 … 个，已写入 <目录>`。目录中的文件：
+
+| 文件 | 内容 |
+|---|---|
+| `dashboards/<看板 UID>.json` | 看板定义，可经 Grafana 接口重新导入 |
+| `dashboards.tsv` | 每张看板一行：UID、标题、是否为预置看板及来源文件、所在文件夹 |
+| `datasources.json`、`datasources.tsv` | 全部数据源，不含口令 |
+| `folders.json`、`folders.yaml` | 全部文件夹；`folders.yaml` 与 `grafana/folders.yaml` 格式相同 |
+
+**回退。** 只读，无需回退；不再需要时删除该目录。
+
+---
+
+## 第 30 节　Grafana：更换管理员口令
+
+Grafana 管理员账号的口令保存在 Grafana 数据卷的数据库中。`compose.yaml` 中的环境变量 `GF_SECURITY_ADMIN_PASSWORD` 只在数据库首次建立时生效（仓库 `monitor/MIGRATION.zh-CN.md`），修改环境变量并重建容器不会改变现有口令（实验室以 `grafana/grafana:12.4.2` 实测）。本节用 Grafana 自带的命令行工具修改口令，再更新凭据文件 `/root/.vllm-pd-grafana.env`：`tools/` 中访问 Grafana 的脚本、`panels_check.py`、面板二的检查脚本和探测脚本 `panels_probe.py` 都从该文件读取账号，口令改后不同步更新，这些工具都会认证失败。
+
+新口令先写入只有 root 可读的临时文件，命令行和屏幕上都不出现口令。修改不重启 Grafana；网页上已登录的会话是否需要重新登录未实测。
+
+### 第 1 步：建备份目录，备份凭据文件（宿主机）
+
+| 文件 | 机器 | 完整路径 | 改动 |
+|---|---|---|---|
+| Grafana 凭据文件 | 监控机（宿主机） | `/root/.vllm-pd-grafana.env` | 修改 `GRAFANA_PASSWORD` |
+
+```bash
+mkdir -p -m 700 /data/grafana/panels/backup/grafana-admin-password
+```
+
+```bash
+cp -p /root/.vllm-pd-grafana.env /data/grafana/panels/backup/grafana-admin-password/
+```
+
+**回退。** 无需回退。
+
+### 第 2 步：核对凭据文件中的账号（宿主机）
+
+**做什么。** Grafana 的命令行工具修改的是初始管理员账号（用户编号 1，账号名 `admin`）。凭据文件中的账号应为它。
+
+```bash
+grep -c '^GRAFANA_USER=admin$' /root/.vllm-pd-grafana.env
+```
+
+**现象。** 输出 `1`。输出 `0` 时不要继续：凭据文件使用的是其他账号，本节不适用。
+
+**回退。** 只读，无需回退。
+
+### 第 3 步：生成新口令，写入临时文件（宿主机）
+
+```bash
+(umask 077; python3 -c 'import secrets; print(secrets.token_urlsafe(18))' > /root/.vllm-pd-grafana.newpw)
+```
+
+**现象。** 没有输出；`/root/.vllm-pd-grafana.newpw` 的权限为 600。
+
+**回退。** 删除临时文件：
+
+```bash
+rm /root/.vllm-pd-grafana.newpw
+```
+
+### 第 4 步：在 Grafana 中修改口令（宿主机）
+
+```bash
+docker compose -f /data/grafana/panels/grafana/compose.yaml exec -T grafana grafana cli admin reset-admin-password --password-from-stdin < /root/.vllm-pd-grafana.newpw
+```
+
+**现象。** 先输出若干行 `logger=… level=info` 的启动信息，最后一行以 `Admin password changed successfully` 开头。此后旧口令失效，到第 5 步完成之前，`tools/` 中的脚本认证失败。
+
+**回退。** 见本节末尾「整节回退」。
+
+### 第 5 步：更新凭据文件（宿主机）
+
+**做什么。** 把凭据文件中 `GRAFANA_PASSWORD=` 一行换成临时文件中的新口令，其他行不动，文件权限保持 600。
+
+```bash
+python3 -I -c 'import os,re,sys;p,n=sys.argv[1],open(sys.argv[2]).read().strip();t=open(p).read();open(p+".tmp","w").write(re.sub(r"(?m)^GRAFANA_PASSWORD=.*$",lambda m:"GRAFANA_PASSWORD="+n,t));os.chmod(p+".tmp",0o600);os.replace(p+".tmp",p)' /root/.vllm-pd-grafana.env /root/.vllm-pd-grafana.newpw
+```
+
+**现象。** 没有输出。
+
+**回退。** 见本节末尾「整节回退」。
+
+### 第 6 步：核对（宿主机）
+
+**做什么。** 以凭据文件中的新口令访问 Grafana。
+
+```bash
+python3 /data/grafana/panels/tools/grafana_reload.py
+```
+
+**现象。** 最后一行为 `RESULT: OK`。
+
+**回退。** 只读，无需回退。
+
+### 第 7 步：删除临时文件（宿主机）
+
+```bash
+rm /root/.vllm-pd-grafana.newpw
+```
+
+**回退。** 无需回退。
+
+### 整节回退（宿主机）
+
+第 4 步之后需要恢复原口令时，依次执行以下三条命令，再执行第 6 步核对。先把备份中的原口令写入临时文件：
+
+```bash
+(umask 077; grep '^GRAFANA_PASSWORD=' /data/grafana/panels/backup/grafana-admin-password/.vllm-pd-grafana.env | cut -d= -f2- > /root/.vllm-pd-grafana.newpw)
+```
+
+在 Grafana 中改回原口令：
+
+```bash
+docker compose -f /data/grafana/panels/grafana/compose.yaml exec -T grafana grafana cli admin reset-admin-password --password-from-stdin < /root/.vllm-pd-grafana.newpw
+```
+
+恢复凭据文件：
+
+```bash
+cp -p /data/grafana/panels/backup/grafana-admin-password/.vllm-pd-grafana.env /root/.vllm-pd-grafana.env
+```
+
+核对通过后执行第 7 步删除临时文件。
+
+---
+
+## 附录　实验室实测记录
+
+第 7 节、第 15–18 节和第 22–30 节的命令于 2026-12-08 在一次性 Docker 实验室中实测。实验室按面板二 v4.3 的 `compose.yaml`（项目 `vllm-panel2` 的源文件）、共用 Grafana 的 `compose.yaml` 和面板一项目的 `compose.yaml` 搭建，集群 glm53-0 由仓库 `interface/mock_fetcher.py` 提供请求文档。
+
+| 项 | 实验室 | 现场 |
+|---|---|---|
+| Docker | 29.2.1，compose 5.1.0，linux/arm64 | 未核对 |
+| ClickHouse | `clickhouse/clickhouse-server:26.8.36.3` | 相同 |
+| 入库进程、建表任务 | `python:3.12.16-slim` | 相同 |
+| Grafana | `grafana/grafana:12.4.2`，ClickHouse 插件 4.23.4 | 相同 |
+| Prometheus | `prom/prometheus:v3.15.1` | v3.11.2；第 28 节的「重新读取配置后保留时间生效」只在 v3.15.1 上实测 |
+
+与现场的差别和未实测的部分：
+
+- 实验室的路径、容器名前缀和主机端口与现场不同，命令按现场路径写出；`panels_check.py`、`panel2_password.py` 在实验室中用改了根目录和项目名的副本执行。`panels_check.py panel2-ch` 的「主机端口在监听」一项读取 `/proc/net/tcp`，实验室主机没有该文件，这一项未实测。
+- 实验室中 ClickHouse 的数据目录放在 Docker 数据卷中：实验室主机的目录挂载不支持 ClickHouse 替换视图时的文件改名，再次执行建表任务会失败，现场的 Linux 文件系统没有这一限制。第 7 节第 11 步、第 16 节第 3 步的打包和恢复命令在实验室中对同样的目录结构执行。
+- 第 27 节第 1 步（Docker 服务开机自启）未实测；整机重启以先启动入库进程、再启动 ClickHouse 的方式模拟。
+- 第 30 节：网页上已登录的会话在改口令后的表现未实测。

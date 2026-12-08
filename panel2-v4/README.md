@@ -42,6 +42,37 @@ v4.3 的源码在 [`v4.3/`](v4.3/)，本节和第 1–4 节说明它。[`v4.2/`]
 
 不在本仓库的部分：诊断补丁（vLLM、vllm-ascend、Mooncake 连接器）及其预检、Mooncake 替换库 v4 及换库前核对脚本、运行镜像。v4.3 不使用 proxy 补丁。
 
+### 1.1 ClickHouse 的建库、建账号与建表
+
+监控机上每个集群一个 ClickHouse 容器，库名都是 `vllm_pd`：`initdb/01-database.sql`、`initdb/02-users.sql` 的授权、`clickhouse/schema.sql` 和入库程序中都写的是这个库名。为一个新集群建库，即为它新起一个 ClickHouse 容器，步骤见 dsv4.1 监控端配置操作单第 3–8 步或 glm53 上线操作单第 12–14 步（本文件第 4 节）。库、账号和表分以下阶段建立，都不需要手动执行 SQL 文件：
+
+| 阶段 | 由什么执行 | 何时执行 | 涉及的文件 |
+|---|---|---|---|
+| 填写口令 | 填写脚本：glm53 用发布目录中的 `scripts/fill_cluster.py`，dsv4.1 用 `dsv41-monitor/fill_dsv41.py` | 集群目录放入项目之后、启动容器之前，每个集群一次 | 生成管理员、写入、只读三个口令，替换集群目录中 `clickhouse.env`、`grafana.env`、`clickhouse/server.env`、`clickhouse/initdb/02-users.sql` 四个文件和项目数据源文件中的占位符 `{CH_ADMIN_PASSWORD}`、`{CH_WRITER_PASSWORD}`、`{CH_READER_PASSWORD}`；注释行中的占位符保留 |
+| 建库、建账号 | ClickHouse 镜像的启动程序：`compose.yaml` 把集群目录的 `clickhouse/initdb/` 挂载为容器内的 `/docker-entrypoint-initdb.d`，启动程序按文件名顺序，以管理员账号执行其中的 `.sql` 文件 | 容器启动时数据目录中还没有数据库文件的那一次（第一次启动）；以后的启动都不执行 | `01-database.sql` 建库 `vllm_pd`；`02-users.sql` 建写入账号 `vllm_writer`、只读账号 `vllm_reader` 及只读账号的资源限制。管理员账号 `default` 的口令来自 `clickhouse/server.env` 的 `CLICKHOUSE_PASSWORD`；同一文件中的 `CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1` 使管理员能用 SQL 建账号 |
+| 建表、设置保留期 | 建表任务 `init-<集群>`：`pd_ingest.py init` 以管理员账号执行发布目录中的 `clickhouse/schema.sql`，`{SUMMARY_TTL_DAYS}` 取自 `clickhouse.env` | ClickHouse 健康检查通过之后；以 `docker compose up` 或 `start` 启动入库进程时连带执行；可重复执行，已有的表和数据不变 | `schema.sql`：表 `request_doc`、`status_doc`、`segment_def`、版本表 `db_interface`、视图 `request_json` |
+| 增加段列 | 入库进程 | 读到新的段定义版本时 | `request_doc` 中每段一列，不在 `schema.sql` 中 |
+
+第一次启动时，`docker compose logs clickhouse-<集群>` 中有 `running /docker-entrypoint-initdb.d/01-database.sql`、`… 02-users.sql` 两行；以后的启动没有这两行（实验室以 `clickhouse/clickhouse-server:26.8.36.3` 实测）。
+
+`initdb/` 执行过之后，再修改其中的文件不起作用。初始化之后的修改走以下途径（节号为 `monitor/ops/监控机Grafana面板操作说明.zh-CN.md` 中的节）：
+
+| 要改的内容 | 途径 |
+|---|---|
+| 三个账号的口令 | 第 17 节：口令更换脚本 `panel2_password.py` 在 ClickHouse 上修改，并同步集群目录和数据源文件中的全部副本 |
+| 保留天数 | 第 16 节：改 `clickhouse.env` 后执行建表任务 |
+| 内存上限 | 第 15 节：改 `clickhouse/config.d/vllm_pd_memory.xml`，不经 `initdb/` |
+| 表的固定列 | `schema.sql` 只含 `CREATE TABLE IF NOT EXISTS`，对已有的表不改列，没有迁移路径（本文件第 5.9 节）；改动时在 PR 中附 `ALTER TABLE` 语句（仓库 `AGENTS.md` 第 6 节） |
+| 其他账号或权限 | 仓库中没有现成途径 |
+
+集群目录中的三个设置文件不在仓库中（`.gitignore` 忽略这三个文件名），由部署材料提供。程序读取的项：
+
+| 文件 | 读取者 | 读取的项 |
+|---|---|---|
+| `clickhouse.env` | 入库进程、建表任务、检查脚本 | `CLICKHOUSE_ADDR`（ClickHouse 容器名，经 docker 网络连接容器内的 8123 端口；写 IPv4 地址时连接 `CLICKHOUSE_HTTP_PORT`）、`CLICKHOUSE_HTTP_PORT`（主机端口）、`CH_ADMIN_PASSWORD`、`CH_WRITER_PASSWORD`、`CH_READER_PASSWORD`、`SUMMARY_TTL_DAYS`、`INGEST_STATUS_PORT` |
+| `grafana.env` | 生成看板任务 | `DB_INTERFACE`、`CLICKHOUSE_ADDR`、`CLICKHOUSE_HTTP_PORT`、`CH_READER_PASSWORD`、`GRAFANA_BOARD_UID`、`GRAFANA_BOARD_TITLE`、`GRAFANA_DS_UID`、`GRAFANA_DS_NAME`；可选 `PANEL1_P_UID`、`PANEL1_D_UID`（到面板一看板的链接）、`BOARD_HAS_VALUE` |
+| `ingest.json` | 入库进程 | `fetcher_url`（采集进程的地址，必填）、`interface`、`poll_seconds`（缺省 5）、`max_bytes`（缺省 4194304） |
+
 ## 2. 生成发布包
 
 仓库只放源码，不放发布包和镜像。发布包 `panel2-<版本>.tar` 由 `make_panel2_release.sh` 从 `v4.3/` 生成：
@@ -134,6 +165,8 @@ v4.3 各操作单中的「材料」按下表对应到本仓库的文件；发布
 | `环境探测/`、`批量工具/`、`补丁提前检查/`、`本机检查/` | `env-probe/`、`batch/`、`patch-precheck/`、`local-check/` |
 
 ## 5. 附：v4.0-extra 的说明（已被 v4.2 取代）
+
+本节的 `bin/clickhouse_up.sh` 属于 v4.0-extra，v4.3 不使用：v4.3 的建库、建账号与建表见第 1.1 节。`v4.3/` 下 `users.sql` 和各集群目录 `initdb/02-users.sql` 的注释中提到的 `bin/clickhouse_up.sh` 也是这个脚本；这些文件已随部署材料放到现场，注释保持原样。
 
 本目录是面板二装在监控机上的部分：入库进程、ClickHouse 的建表与账号、看板生成、告警规则和各项命令。集群侧的过滤器、采集进程和 proxy 补丁不在本仓库。入库进程只经接口一（`../interface/`）读取数据。
 

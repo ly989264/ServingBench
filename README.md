@@ -14,15 +14,24 @@
 | 面板一：看板版本升级 | 同上，第 4 节 |
 | 面板一：删除集群 | 同上，第 5 节 |
 | 面板一：glm53-1 的 Prometheus 改为读取项目目录 | 同上，第 14 节 |
-| 面板二：增加集群 | test-glm53 见 [`panel2-v4/`](panel2-v4/)；glm53-0、glm53-1、glm53-2 按 v4.3 上线操作单（`panel2-v4/` 第 4 节）；其他集群目前没有通用材料（操作说明第 6 节） |
-| 面板二：删除集群（含 ClickHouse 和数据目录） | 操作说明第 7 节（随面板二 v4.2.2 核对） |
+| 面板二：增加集群 | test-glm53 见 [`panel2-v4/`](panel2-v4/)；glm53-0、glm53-1、glm53-2 按 v4.3 上线操作单，dsv41-flash-1 … 5 的监控机侧按 dsv4.1 监控端配置操作单（`panel2-v4/` 第 4 节）；其他集群目前没有通用材料（操作说明第 6 节） |
+| 面板二：删除集群（含 ClickHouse 和数据目录，删除前可取副本） | 操作说明第 7 节（已按面板二 v4.3 复核） |
 | 自定义看板：新建看板目录、增加或修改看板、删除看板、删除看板目录 | 操作说明第 8–11 节 |
 | pypto-test 看板：网页上编辑后导出、增加看板、接入数据源 | [`monitor/ops/pypto-test看板修改说明.zh-CN.md`](monitor/ops/pypto-test看板修改说明.zh-CN.md) |
 | Grafana 文件夹：增加、改名、移动 | 操作说明第 12 节 |
 | Grafana 文件夹：删除 | 操作说明第 13 节 |
-| 面板二 ClickHouse：增加 | 随面板二集群增加，见上面「面板二：增加集群」 |
-| 面板二 ClickHouse：修改内存上限、保留天数、口令、主机端口 | 操作说明第 15–18 节（随面板二 v4.2.2 核对） |
+| 面板二 ClickHouse：增加 | 随面板二集群增加，见上面「面板二：增加集群」；只建 ClickHouse 和数据源时按 dsv4.1 监控端配置操作单的步骤（操作说明第 6 节） |
+| 面板二 ClickHouse：建库、建账号与建表的执行方式；初始化之后怎样修改 | [`panel2-v4/README.md`](panel2-v4/README.md) 第 1.1 节 |
+| 面板二 ClickHouse：修改内存上限、保留天数（缩短前可取副本）、口令、主机端口 | 操作说明第 15–18 节（已按面板二 v4.3 复核） |
+| 面板二 ClickHouse：以只读方式查询 | 操作说明第 25 节 |
 | Grafana 数据源：增加、修改、删除 | 操作说明第 19–21 节 |
+| 日常检查：检查脚本的选用，入库进程状态、建表任务结果、表结构 | 操作说明第 22 节 |
+| 查看容器状态与日志（ClickHouse、建表任务、入库进程、Prometheus、Grafana） | 操作说明第 23 节 |
+| 磁盘占用与数据量 | 操作说明第 24 节 |
+| 重启容器；监控机重启后的核对 | 操作说明第 26、27 节 |
+| 面板一 Prometheus：修改保留时间 | 操作说明第 28 节 |
+| Grafana：导出看板、数据源和文件夹；更换管理员口令 | 操作说明第 29、30 节 |
+| Grafana：启动失败的恢复；数据卷中不能从文件重建的内容 | [`monitor/panels/grafana/RECOVERY.md`](monitor/panels/grafana/RECOVERY.md) |
 | 核对监控机现状 | [`monitor/probe/`](monitor/probe/) |
 | 工具的用法 | [`monitor/panels/tools/README.md`](monitor/panels/tools/README.md) |
 

@@ -26,7 +26,7 @@
 | 部分 | 文件 |
 |---|---|
 | 入库进程 | `ingest/pd_ingest.py`、`bin/ingest.sh` |
-| ClickHouse 与接口二 | `clickhouse/`、`bin/clickhouse_up.sh`、`bin/clear_data.sh`、`interface/pd_diag_db_v1/` |
+| ClickHouse 与接口二 | `clickhouse/`、`bin/clickhouse_up.sh`、`bin/clear_data.sh`、`interface/pd_diag_db_v1/`（以上为 v4.0-extra；v4.3 的建库与建账号文件在 `v4.3/monitor/`、`v4.3/dsv41-monitor/` 各集群目录的 `clickhouse/initdb/` 中，归属见下节） |
 | 看板 | `grafana/`、`scripts/generate.py`、`scripts/segdef.py`、`bin/grafana_board.sh`、`bin/has_value.sh` |
 | 告警规则与判定 | `prometheus/pd-ingest-rules.yml`、`scripts/criteria.py` |
 | 检查与诊断 | `bin/verify.sh`、`scripts/verify_panel2.py`、`bin/postdeploy_check.sh`、`scripts/postdeploy.py`、`bin/coverage.sh`、`scripts/coverage.py`、`bin/diag.sh`、`scripts/diag.py`、`docs/` |

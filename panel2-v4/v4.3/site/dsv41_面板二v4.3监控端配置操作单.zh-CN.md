@@ -18,7 +18,7 @@
 
 | 名称 | 作用 |
 |---|---|
-| 材料目录 `/root/panel2-dsv41-monitor/` | 本操作单使用的全部材料，取自 ServingBench 仓库的目录 `面板二-dsv41-v4.3-监控端/`，第 1 步放置 |
+| 材料目录 `/root/panel2-dsv41-monitor/` | 本操作单使用的全部材料，取自 ServingBench 仓库的目录 `面板二-dsv41-v4.3-监控端/`，第 1 步放置。`面板二-dsv41-v4.3-监控端/` 是交付时的目录名，本仓库中对应的目录为 `panel2-v4/v4.3/dsv41-monitor/`；仓库中不含各集群目录的 `clickhouse.env`、`grafana.env`、`ingest.json`（`.gitignore` 忽略这三个文件名），从仓库拷贝时第 1 步的校验会报这 15 个文件不存在 |
 | 项目 `vllm-panel2` | 监控机宿主机上的 `/data/grafana/panels/projects/vllm-panel2/`：`compose.yaml` 定义各集群的容器和任务，`.env` 写版本和镜像，`grafana/datasources.yaml` 是 Grafana 读取的数据源预置文件，`clusters/<集群名>/` 是各集群的配置 |
 | 材料中的 `vllm-panel2/compose.yaml` | glm53 v4.3 上线时放入的 `compose.yaml` 原文，在末尾的 `networks:` 之前加五个集群的服务。每个集群四项：ClickHouse `clickhouse-<集群名>`、建表任务 `init-<集群名>`、入库进程 `ingest-<集群名>`、生成看板任务 `board-<集群名>`；本操作单只启动前两项 |
 | 材料中的 `vllm-panel2/clusters/<集群名>/` | 五个集群目录，与 glm53 的集群目录文件相同，只换集群名和端口：`clickhouse.env`（ClickHouse 的地址、端口、三个口令、保留天数）、`grafana.env`（生成看板任务读取）、`ingest.json`（入库进程读取，采集进程的地址留空）、`clickhouse/`（配置目录 `config.d/`、首次启动执行的 `initdb/`、容器环境 `server.env`）、`boards/`（空） |
